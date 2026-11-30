@@ -3,4 +3,4 @@ allowBuilds:
   esbuild: true
   protobufjs: false
 minimumReleaseAgeExclude:
-  - '@datf/cotilla-wasm@0.0.1'
+  - '@datf/cotilla-wasm'
