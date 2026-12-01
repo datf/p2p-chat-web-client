@@ -75,11 +75,18 @@
 	let camTestStream = $state<MediaStream | null>(null);
 
 	let signalingInput = $state(cotilla.resolveSignalingUrl());
+	let iceUrlsInput = $state(cotilla.getIceServerPrefs().urls);
+	let iceUsernameInput = $state(cotilla.getIceServerPrefs().username);
+	let iceCredentialInput = $state(cotilla.getIceServerPrefs().credential);
 	let keyCopied = $state(false);
 
 	$effect(() => {
 		if (ui.settingsOpen) {
 			signalingInput = cotilla.resolveSignalingUrl();
+			const icePrefs = cotilla.getIceServerPrefs();
+			iceUrlsInput = icePrefs.urls;
+			iceUsernameInput = icePrefs.username;
+			iceCredentialInput = icePrefs.credential;
 			cotilla.refreshDevices().then((list) => {
 				if (list.audioInputs.length && !cotilla.selectedAudioInputId) {
 					cotilla.selectedAudioInputId = list.audioInputs[0].deviceId;
@@ -244,6 +251,25 @@
 		cotilla.setSignalingUrl('');
 		signalingInput = getDefaultSignalingUrl();
 		notifications.notifySuccess('Reset signaling URL to host default.');
+		reconnectSignalingIfActive();
+	}
+
+	function handleSaveIceServers() {
+		cotilla.setIceServerPrefs({
+			urls: iceUrlsInput.trim(),
+			username: iceUsernameInput.trim(),
+			credential: iceCredentialInput.trim()
+		});
+		notifications.notifySuccess('STUN / TURN settings saved.');
+		reconnectSignalingIfActive();
+	}
+
+	function handleResetIceServers() {
+		iceUrlsInput = '';
+		iceUsernameInput = '';
+		iceCredentialInput = '';
+		cotilla.setIceServerPrefs({ urls: '', username: '', credential: '' });
+		notifications.notifySuccess('Reset ICE servers to server / default STUN.');
 		reconnectSignalingIfActive();
 	}
 
@@ -697,6 +723,57 @@
 							>
 								Reset
 							</button>
+						</div>
+					</div>
+
+					<div class="flex flex-col gap-2">
+						<label for="ice-urls" class="font-headline text-xs font-semibold text-outline uppercase tracking-wider">
+							STUN / TURN (ICE) Servers
+						</label>
+						<input
+							id="ice-urls"
+							type="text"
+							bind:value={iceUrlsInput}
+							placeholder="Inherit from server (default: Google & Cloudflare STUN)"
+							class="w-full bg-surface-container-low border border-white/10 rounded-xl px-3 py-2 font-code text-xs text-on-surface focus:outline-none focus:border-primary"
+						/>
+						<div class="grid grid-cols-2 gap-2">
+							<input
+								id="ice-username"
+								type="text"
+								bind:value={iceUsernameInput}
+								placeholder="TURN username (optional)"
+								class="bg-surface-container-low border border-white/10 rounded-xl px-3 py-2 font-code text-xs text-on-surface focus:outline-none focus:border-primary"
+							/>
+							<input
+								id="ice-credential"
+								type="password"
+								bind:value={iceCredentialInput}
+								placeholder="TURN credential (optional)"
+								class="bg-surface-container-low border border-white/10 rounded-xl px-3 py-2 font-code text-xs text-on-surface focus:outline-none focus:border-primary"
+							/>
+						</div>
+						<div class="flex items-center justify-between gap-2">
+							<p class="font-body text-xs text-on-surface-variant">
+								Comma-separated <code>stun:</code> / <code>turn:</code> URLs. Leave blank to use the signaling server's advertised ICE config.
+							</p>
+							<div class="flex items-center gap-2 shrink-0">
+								<button
+									type="button"
+									class="px-4 py-2 rounded-xl bg-primary text-on-primary hover:bg-primary-fixed text-xs font-headline font-semibold transition-all cursor-pointer"
+									onclick={handleSaveIceServers}
+								>
+									Save
+								</button>
+								<button
+									type="button"
+									class="px-3 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-xs font-headline font-semibold text-on-surface transition-all cursor-pointer"
+									onclick={handleResetIceServers}
+									title="Reset to server-advertised or default STUN"
+								>
+									Reset
+								</button>
+							</div>
 						</div>
 					</div>
 				{/if}

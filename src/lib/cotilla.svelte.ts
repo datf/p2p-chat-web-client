@@ -5,7 +5,14 @@ import type {
 	PeerInfo
 } from './types';
 import { formatError, normalizeAttachmentMeta, parseInviteInput, short } from './utils/format';
-import { resolveSignalingUrl, saveSignalingUrl } from './platform/storage';
+import {
+	loadIceServerPrefs,
+	resolveIceServers,
+	resolveSignalingUrl,
+	saveIceServerPrefs,
+	saveSignalingUrl,
+	type IceServerPrefs
+} from './platform/storage';
 import { copyTextToClipboard } from './platform/clipboard';
 import { type DeviceList } from './platform/mediaDevices';
 import { notifications } from './stores/notifications.svelte';
@@ -168,6 +175,28 @@ export class CotillaStore {
 		}
 	}
 
+	getIceServerPrefs(): IceServerPrefs {
+		return loadIceServerPrefs();
+	}
+
+	setIceServerPrefs(prefs: IceServerPrefs) {
+		saveIceServerPrefs(prefs);
+		const custom = resolveIceServers();
+		if (this.client) {
+			this.client._hasCustomIceServers = Boolean(custom && custom.length > 0);
+			const nextServers = custom ?? (window as any).__COTILLA_BOOTSTRAP__?.iceServers ?? [
+				{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }
+			];
+			if (this.client.config) {
+				this.client.config.iceServers = nextServers;
+			}
+			const wasm = this.client._wasm?.();
+			if (wasm && typeof wasm.setICEServers === 'function') {
+				wasm.setICEServers(JSON.stringify(nextServers));
+			}
+		}
+	}
+
 	async refreshDevices(): Promise<DeviceList> {
 		return this.devices.refreshDevices();
 	}
@@ -213,8 +242,10 @@ export class CotillaStore {
 		}
 
 		const signalingUrl = this.resolveSignalingUrl();
+		const customIceServers = resolveIceServers();
 		this.client = new window.CotillaClient({
 			signalingUrl,
+			...(customIceServers ? { iceServers: customIceServers } : {}),
 			wasmUrl: '/cotilla.wasm',
 			sframeWorkerUrl: '/sframe-worker.js',
 			getBaseUrl: () => this.getBaseUrl()
