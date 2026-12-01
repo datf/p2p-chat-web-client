@@ -331,7 +331,7 @@ async function main() {
 			);
 
 			const origWindow = globalThis.window;
-			const origStorage = globalThis.localStorage;
+			const origStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
 			const backing = new Map();
 			const mockStorage = {
 				getItem: (k) => (backing.has(k) ? backing.get(k) : null),
@@ -339,7 +339,12 @@ async function main() {
 				removeItem: (k) => backing.delete(k)
 			};
 			globalThis.window = { localStorage: mockStorage };
-			globalThis.localStorage = mockStorage;
+			Object.defineProperty(globalThis, 'localStorage', {
+				value: mockStorage,
+				writable: true,
+				configurable: true,
+				enumerable: true
+			});
 			try {
 				assert.deepEqual(loadAudioProcessingPrefs(), {
 					noiseSuppressionMode: 'builtin',
@@ -348,7 +353,15 @@ async function main() {
 					voiceIsolation: true
 				});
 				mockStorage.setItem('cotilla_audio_processing', '{bad json');
-				assert.equal(loadAudioProcessingPrefs().noiseSuppressionMode, 'builtin');
+				const origWarn = console.warn;
+				const warnCalls = [];
+				console.warn = (...args) => warnCalls.push(args);
+				try {
+					assert.equal(loadAudioProcessingPrefs().noiseSuppressionMode, 'builtin');
+				} finally {
+					console.warn = origWarn;
+				}
+				assert.equal(warnCalls.length, 1, 'Corrupt audio prefs JSON should log a warning');
 
 				saveAudioProcessingPrefs({
 					noiseSuppressionMode: 'off',
@@ -364,7 +377,11 @@ async function main() {
 				});
 			} finally {
 				globalThis.window = origWindow;
-				globalThis.localStorage = origStorage;
+				if (origStorageDesc) {
+					Object.defineProperty(globalThis, 'localStorage', origStorageDesc);
+				} else {
+					delete globalThis.localStorage;
+				}
 			}
 
 			assert.equal(requiresNeuralAudioPipeline('builtin', 'builtin'), false);

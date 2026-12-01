@@ -437,9 +437,7 @@ async function main() {
 		setGlobalProperty(globalThis, 'RTCRtpScriptTransform', MockRTCRtpScriptTransform);
 		setGlobalProperty(globalThis, 'Go', MockGo);
 		setGlobalProperty(globalThis, 'fetch', async () => ({ ok: true }));
-		setGlobalProperty(globalThis, 'WebAssembly', {
-			instantiateStreaming: async () => ({ instance: {} })
-		});
+		setGlobalProperty(globalThis.WebAssembly, 'instantiateStreaming', async () => ({ instance: {} }));
 
 		const { cotilla, ui, parseInviteInput } = await server.ssrLoadModule('./src/lib/index.ts');
 
