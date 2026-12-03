@@ -186,8 +186,8 @@ importers:
   .:
     dependencies:
       '@datf/cotilla-wasm':
-        specifier: ^0.0.3
-        version: 0.0.3
+        specifier: ^0.0.4
+        version: 0.0.4
     devDependencies:
       '@sveltejs/adapter-static':
         specifier: ^4.0.0
@@ -225,8 +225,8 @@ importers:
 
 packages:
 
-  '@datf/cotilla-wasm@0.0.3':
-    resolution: {integrity: sha512-gF1kPyvZBEiUmQUwYC7qTZWeycGgZgRQQ8KtECfH40tp/Vc+HCqEEfbzVhWln55Tlfn7xbMJSaeOPaXURcqYWg==}
+  '@datf/cotilla-wasm@0.0.4':
+    resolution: {integrity: sha512-2/i0I0R2iC9FJFvKo18S71nQipwBzVQRUbKwFA1eH8uzR7HWLTv7/jDc98A5F6Em5avoFIcUna2JOMU+qXU14w==}
     engines: {node: '26'}
 
   '@jridgewell/gen-mapping@0.3.13':
@@ -879,7 +879,7 @@ packages:
 
 snapshots:
 
-  '@datf/cotilla-wasm@0.0.3': {}
+  '@datf/cotilla-wasm@0.0.4': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
