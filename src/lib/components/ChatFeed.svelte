@@ -5,6 +5,7 @@
 
 	let textInput = $state('');
 	let fileInputElement = $state<HTMLInputElement | null>(null);
+	let textareaElement = $state<HTMLTextAreaElement | null>(null);
 	let messagesContainer = $state<HTMLDivElement | null>(null);
 
 	let activeSession = $derived(
@@ -38,12 +39,38 @@
 		}
 	});
 
+	function resizeComposer() {
+		if (!textareaElement) return;
+		if (typeof CSS !== 'undefined' && CSS.supports && CSS.supports('field-sizing', 'content')) {
+			return;
+		}
+		textareaElement.style.height = 'auto';
+		textareaElement.style.height = `${Math.min(textareaElement.scrollHeight, 128)}px`;
+	}
+
 	function handleSend(e?: SubmitEvent) {
 		if (e) e.preventDefault();
 		if (composerLocked || !textInput.trim()) return;
 		const ok = cotilla.sendMessage(textInput);
 		if (ok) {
 			textInput = '';
+			if (textareaElement) {
+				textareaElement.style.height = '';
+			}
+		}
+	}
+
+	function handleComposerKeydown(e: KeyboardEvent) {
+		if (e.key !== 'Enter') return;
+		if (e.shiftKey) {
+			return;
+		}
+		e.preventDefault();
+		if (e.isComposing || e.keyCode === 229) {
+			return;
+		}
+		if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+			handleSend();
 		}
 	}
 
@@ -146,7 +173,7 @@
 
 				{#if item.type === 'text'}
 					<div
-						class="px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl rounded-tl-sm w-fit max-w-[96%] sm:max-w-[80%] md:max-w-[70%] break-words text-sm leading-relaxed shadow-sm {item.mine
+						class="px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl rounded-tl-sm w-fit max-w-[96%] sm:max-w-[80%] md:max-w-[70%] break-words whitespace-pre-wrap text-sm leading-relaxed shadow-sm {item.mine
 							? 'bg-surface-container-high text-on-surface border-t border-r border-b border-white/5 border-l-4 border-l-primary'
 							: 'bg-surface-container-low text-on-surface border border-white/5'}"
 					>
@@ -213,7 +240,7 @@
 
 	<!-- Message Composer -->
 	<div class="flex-none p-2.5 sm:p-3 bg-surface-container-low border-t border-white/5 z-20">
-		<form onsubmit={handleSend} class="flex items-center gap-2">
+		<form onsubmit={handleSend} class="flex items-end gap-2">
 			<input
 				type="file"
 				bind:this={fileInputElement}
@@ -236,17 +263,22 @@
 				<Icon name="attach_file" class="text-xl" />
 			</button>
 
-			<input
-				type="text"
+			<label for="chat-composer-input" class="sr-only">Message</label>
+			<textarea
+				id="chat-composer-input"
+				bind:this={textareaElement}
 				bind:value={textInput}
+				rows={1}
 				disabled={composerLocked}
+				onkeydown={handleComposerKeydown}
+				oninput={resizeComposer}
 				placeholder={composerLocked
 					? '🚫 Evicted from group channel'
 					: activeSession.isDM
 						? `Send private message to @${activeSession.name.replace('DM: ', '')}...`
-						: 'Type an encrypted message...'}
-				class="flex-1 min-w-0 h-10 px-4 rounded-xl bg-surface-container text-xs font-body text-on-surface placeholder:text-outline border border-white/5 focus:outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/60 transition-all disabled:opacity-50"
-			/>
+						: 'Type an encrypted message... (Shift+Enter for new line)'}
+				class="flex-1 min-w-0 h-auto min-h-10 max-h-32 px-4 py-2.5 rounded-xl bg-surface-container text-xs font-body text-on-surface placeholder:text-outline border border-white/5 focus:outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/60 transition-all disabled:opacity-50 resize-none overflow-y-auto leading-relaxed [field-sizing:content]"
+			></textarea>
 
 			<button
 				type="submit"
