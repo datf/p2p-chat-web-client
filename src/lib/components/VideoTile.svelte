@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { CallView } from '#lib';
+	import type { CallView, VideoFitMode } from '#lib';
 	import { mediaStream } from '#lib';
 	import Icon from './ui/Icon.svelte';
 
@@ -8,6 +8,7 @@
 		pinned?: boolean;
 		compact?: boolean;
 		gain?: number;
+		fitMode?: VideoFitMode;
 		onclick?: () => void;
 		onopenmenu?: (coords: { x: number; y: number }) => void;
 	}
@@ -17,9 +18,18 @@
 		pinned = false,
 		compact = false,
 		gain = 1,
+		fitMode = 'contain',
 		onclick,
 		onopenmenu
 	}: Props = $props();
+
+	let videoBadgeLabel = $derived.by(() => {
+		if (!view.hasVideo) return 'Audio';
+		if (view.kind === 'screen') return 'Screen';
+		const track = view.stream?.getVideoTracks?.()?.[0];
+		const height = track && typeof track.getSettings === 'function' ? track.getSettings()?.height : undefined;
+		return height && height > 0 ? `${height}p` : 'Video';
+	});
 
 	let longPressTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -78,7 +88,7 @@
 			autoplay
 			playsinline
 			muted={true}
-			class="absolute inset-0 w-full h-full {view.kind === 'screen' ? 'object-contain bg-scrim' : 'object-cover'} {view.isLocal && view.kind !== 'screen' ? 'scale-x-[-1]' : ''}"
+			class="absolute inset-0 w-full h-full bg-black {fitMode === 'cover' ? 'object-cover' : 'object-contain'} {view.isLocal && view.kind !== 'screen' ? 'scale-x-[-1]' : ''}"
 		></video>
 		<div class="absolute inset-0 bg-gradient-to-t from-surface-container-lowest/80 via-transparent to-transparent pointer-events-none"></div>
 	{:else}
@@ -169,7 +179,7 @@
 
 		{#if !compact}
 			<div class="hidden sm:flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-container-highest/80 backdrop-blur-sm text-on-surface-variant font-code text-[10px] pointer-events-auto">
-				<span>{view.hasVideo ? (view.kind === 'screen' ? 'Screen' : '720p') : 'Audio'}</span>
+				<span>{videoBadgeLabel}</span>
 			</div>
 		{/if}
 	</div>

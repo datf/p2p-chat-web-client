@@ -2,13 +2,17 @@ import type {
 	AudioProcessingPrefs,
 	EchoCancellationMode,
 	NoiseSuppressionMode,
-	RecentRoom
+	RecentRoom,
+	ScreenResolutionPreset,
+	VideoCapturePrefs,
+	WebcamResolutionPreset
 } from '../types';
 
 const RECENT_ROOMS_KEY = 'cotilla_recent_rooms';
 const SIGNALING_URL_KEY = 'cotilla_signaling_url';
 const ICE_SERVERS_KEY = 'cotilla_ice_servers';
 const AUDIO_PROCESSING_KEY = 'cotilla_audio_processing';
+const VIDEO_CAPTURE_PREFS_KEY = 'cotilla.video.capturePrefs';
 
 export interface IceServerPrefs {
 	urls: string;
@@ -252,5 +256,56 @@ export function saveAudioProcessingPrefs(prefs: AudioProcessingPrefs): void {
 		storage.setItem(AUDIO_PROCESSING_KEY, JSON.stringify(prefs));
 	} catch (e) {
 		console.warn('Failed to save audio processing preferences', e);
+	}
+}
+
+const VALID_CAM_RES = new Set<WebcamResolutionPreset>(['360p', '480p', '720p', '1080p']);
+const VALID_SCREEN_RES = new Set<ScreenResolutionPreset>(['720p', '1080p', '1440p', 'native']);
+const VALID_CAM_FPS = new Set<number>([10, 15, 24, 30]);
+const VALID_SCREEN_FPS = new Set<number>([5, 10, 15, 24, 30]);
+
+export const DEFAULT_VIDEO_CAPTURE_PREFS: VideoCapturePrefs = {
+	camResolution: '720p',
+	camFps: 30,
+	screenMaxResolution: '1080p',
+	screenMaxFps: 15
+};
+
+export function loadVideoCapturePrefs(): VideoCapturePrefs {
+	const storage = getLocalStorage();
+	if (!storage) return { ...DEFAULT_VIDEO_CAPTURE_PREFS };
+	try {
+		const raw = storage.getItem(VIDEO_CAPTURE_PREFS_KEY);
+		if (!raw) return { ...DEFAULT_VIDEO_CAPTURE_PREFS };
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_VIDEO_CAPTURE_PREFS };
+
+		const camResolution = VALID_CAM_RES.has(parsed.camResolution)
+			? (parsed.camResolution as WebcamResolutionPreset)
+			: DEFAULT_VIDEO_CAPTURE_PREFS.camResolution;
+		const camFps = VALID_CAM_FPS.has(Number(parsed.camFps))
+			? Number(parsed.camFps)
+			: DEFAULT_VIDEO_CAPTURE_PREFS.camFps;
+		const screenMaxResolution = VALID_SCREEN_RES.has(parsed.screenMaxResolution)
+			? (parsed.screenMaxResolution as ScreenResolutionPreset)
+			: DEFAULT_VIDEO_CAPTURE_PREFS.screenMaxResolution;
+		const screenMaxFps = VALID_SCREEN_FPS.has(Number(parsed.screenMaxFps))
+			? Number(parsed.screenMaxFps)
+			: DEFAULT_VIDEO_CAPTURE_PREFS.screenMaxFps;
+
+		return { camResolution, camFps, screenMaxResolution, screenMaxFps };
+	} catch (e) {
+		console.warn('Failed to load video capture preferences', e);
+		return { ...DEFAULT_VIDEO_CAPTURE_PREFS };
+	}
+}
+
+export function saveVideoCapturePrefs(prefs: VideoCapturePrefs): void {
+	const storage = getLocalStorage();
+	if (!storage) return;
+	try {
+		storage.setItem(VIDEO_CAPTURE_PREFS_KEY, JSON.stringify(prefs));
+	} catch (e) {
+		console.warn('Failed to save video capture preferences', e);
 	}
 }

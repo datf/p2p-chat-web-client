@@ -1,18 +1,29 @@
 import type {
 	AudioProcessorStatus,
 	EchoCancellationMode,
-	NoiseSuppressionMode
+	NoiseSuppressionMode,
+	ScreenResolutionPreset,
+	WebcamResolutionPreset
 } from '../types';
 import {
 	enumerateDevices,
+	VIDEO_RESOLUTION_MAP,
 	type AudioConstraintsOptions,
-	type DeviceList
+	type DeviceList,
+	type ScreenConstraintsOptions,
+	type VideoConstraintsOptions
 } from '../platform/mediaDevices';
-import { loadAudioProcessingPrefs, saveAudioProcessingPrefs } from '../platform/storage';
+import {
+	loadAudioProcessingPrefs,
+	loadVideoCapturePrefs,
+	saveAudioProcessingPrefs,
+	saveVideoCapturePrefs
+} from '../platform/storage';
 
-/** Manages audio/video hardware enumeration, active device selections, and DSP mode prefs. */
+/** Manages audio/video hardware enumeration, active device selections, and DSP/video prefs. */
 export class DeviceStore {
 	private initialPrefs = loadAudioProcessingPrefs();
+	private initialVideoPrefs = loadVideoCapturePrefs();
 
 	selectedAudioInputId = $state('');
 	selectedAudioOutputId = $state('');
@@ -26,6 +37,11 @@ export class DeviceStore {
 	echoCancellationMode = $state<EchoCancellationMode>(this.initialPrefs.echoCancellationMode);
 	autoGainControl = $state(this.initialPrefs.autoGainControl);
 	voiceIsolation = $state(this.initialPrefs.voiceIsolation);
+
+	camResolution = $state<WebcamResolutionPreset>(this.initialVideoPrefs.camResolution);
+	camFps = $state<number>(this.initialVideoPrefs.camFps);
+	screenMaxResolution = $state<ScreenResolutionPreset>(this.initialVideoPrefs.screenMaxResolution);
+	screenMaxFps = $state<number>(this.initialVideoPrefs.screenMaxFps);
 
 	audioProcessorStatus = $state<AudioProcessorStatus>({ state: 'idle' });
 
@@ -52,6 +68,59 @@ export class DeviceStore {
 			autoGainControl: this.autoGainControl,
 			voiceIsolation: this.voiceIsolation
 		});
+	}
+
+	persistVideoPrefs() {
+		saveVideoCapturePrefs({
+			camResolution: this.camResolution,
+			camFps: this.camFps,
+			screenMaxResolution: this.screenMaxResolution,
+			screenMaxFps: this.screenMaxFps
+		});
+	}
+
+	getCameraConstraintsOptions(deviceIdOverride?: string): VideoConstraintsOptions {
+		const deviceId =
+			deviceIdOverride !== undefined
+				? deviceIdOverride || undefined
+				: this.selectedVideoInputId || undefined;
+		const dims = VIDEO_RESOLUTION_MAP[this.camResolution] ?? { width: 1280, height: 720 };
+		return {
+			deviceId,
+			width: dims.width,
+			height: dims.height,
+			frameRate: this.camFps
+		};
+	}
+
+	getScreenConstraintsOptions(): ScreenConstraintsOptions {
+		const dims = VIDEO_RESOLUTION_MAP[this.screenMaxResolution];
+		return {
+			maxWidth: dims?.width,
+			maxHeight: dims?.height,
+			frameRate: this.screenMaxFps
+		};
+	}
+
+	getVideoSenderParams(kind: 'cam' | 'screen'): {
+		maxFramerate: number;
+		maxWidth?: number;
+		maxHeight?: number;
+	} {
+		if (kind === 'screen') {
+			const dims = VIDEO_RESOLUTION_MAP[this.screenMaxResolution];
+			return {
+				maxFramerate: this.screenMaxFps,
+				maxWidth: dims?.width,
+				maxHeight: dims?.height
+			};
+		}
+		const dims = VIDEO_RESOLUTION_MAP[this.camResolution] ?? { width: 1280, height: 720 };
+		return {
+			maxFramerate: this.camFps,
+			maxWidth: dims.width,
+			maxHeight: dims.height
+		};
 	}
 
 	async refreshDevices(): Promise<DeviceList> {

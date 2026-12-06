@@ -1,5 +1,8 @@
 import { createServer } from 'vite';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
 
 async function main() {
 	const server = await createServer({ server: { middlewareMode: true } });
@@ -22,9 +25,16 @@ async function main() {
 			clearRecentRoomsStorage,
 			getDefaultSignalingUrl,
 			loadAudioProcessingPrefs,
-			saveAudioProcessingPrefs
+			saveAudioProcessingPrefs,
+			loadVideoCapturePrefs,
+			saveVideoCapturePrefs
 		} = await server.ssrLoadModule('./src/lib/platform/storage.ts');
-		const { buildAudioTrackConstraints, audioHardwareConstraintKey } = await server.ssrLoadModule('./src/lib/platform/mediaDevices.ts');
+		const {
+			buildAudioTrackConstraints,
+			audioHardwareConstraintKey,
+			buildCameraTrackConstraints,
+			buildScreenTrackConstraints
+		} = await server.ssrLoadModule('./src/lib/platform/mediaDevices.ts');
 		const {
 			createAudioProcessingPipeline,
 			requiresNeuralAudioPipeline,
@@ -401,6 +411,113 @@ async function main() {
 			pass.destroy();
 
 			console.log('  ✓ Audio processing constraints, storage persistence & pipeline verified');
+		}
+
+		// 10. Video capture prefs, track constraints, UI Fit/Crop, and Layer 2 sender parameters
+		{
+			// UIStore Fit/Crop defaults to 'contain', toggles to 'cover', and clears on room leave
+			assert.equal(ui.getTileFitMode('cam:peer-a'), 'contain');
+			ui.setTileFitMode('cam:peer-a', 'cover');
+			assert.equal(ui.getTileFitMode('cam:peer-a'), 'cover');
+			ui.resetForRoomLeave();
+			assert.equal(ui.getTileFitMode('cam:peer-a'), 'contain');
+
+			// Video capture prefs storage persistence & validation
+			const memLocal = new Map();
+			const mockStorage = {
+				getItem: (k) => (memLocal.has(k) ? memLocal.get(k) : null),
+				setItem: (k, v) => memLocal.set(k, String(v)),
+				removeItem: (k) => memLocal.delete(k)
+			};
+			const origWindow = globalThis.window;
+			globalThis.window = { localStorage: mockStorage };
+			try {
+				assert.deepEqual(loadVideoCapturePrefs(), {
+					camResolution: '720p',
+					camFps: 30,
+					screenMaxResolution: '1080p',
+					screenMaxFps: 15
+				});
+				saveVideoCapturePrefs({
+					camResolution: '480p',
+					camFps: 24,
+					screenMaxResolution: '720p',
+					screenMaxFps: 10
+				});
+				assert.deepEqual(loadVideoCapturePrefs(), {
+					camResolution: '480p',
+					camFps: 24,
+					screenMaxResolution: '720p',
+					screenMaxFps: 10
+				});
+				// Invalid values fall back to safe defaults
+				mockStorage.setItem(
+					'cotilla.video.capturePrefs',
+					JSON.stringify({ camResolution: '999p', camFps: 999, screenMaxResolution: 'bad', screenMaxFps: -5 })
+				);
+				assert.deepEqual(loadVideoCapturePrefs(), {
+					camResolution: '720p',
+					camFps: 30,
+					screenMaxResolution: '1080p',
+					screenMaxFps: 15
+				});
+			} finally {
+				globalThis.window = origWindow;
+			}
+
+			// Camera & screen constraint builders
+			const camC = buildCameraTrackConstraints({ deviceId: 'cam-1', width: 640, height: 480, frameRate: 24 });
+			assert.deepEqual(camC.width, { ideal: 640 });
+			assert.deepEqual(camC.height, { ideal: 480 });
+			assert.deepEqual(camC.frameRate, { ideal: 24, max: 24 });
+			assert.deepEqual(camC.deviceId, { exact: 'cam-1' });
+
+			const scrC = buildScreenTrackConstraints({ maxWidth: 1280, maxHeight: 720, frameRate: 15 });
+			assert.deepEqual(scrC.width, { max: 1280 });
+			assert.deepEqual(scrC.height, { max: 720 });
+			assert.deepEqual(scrC.frameRate, { ideal: 15, max: 15 });
+
+			const nativeScrC = buildScreenTrackConstraints({ frameRate: 30 });
+			assert.equal(nativeScrC.width, undefined);
+			assert.equal(nativeScrC.height, undefined);
+			assert.deepEqual(nativeScrC.frameRate, { ideal: 30, max: 30 });
+
+			// CotillaClient._applyVideoSenderParameters Layer 2 enforcement
+			const cotillaMod = require('./static/cotilla.js');
+			const CotillaClient = cotillaMod?.CotillaClient || globalThis.CotillaClient;
+			assert.ok(CotillaClient, 'CotillaClient must be available');
+			const client = new CotillaClient();
+			let storedParams = { encodings: [{}] };
+			let setCalls = 0;
+			const mockSender = {
+				getParameters: () => ({ encodings: storedParams.encodings.map((e) => ({ ...e })) }),
+				setParameters: async (p) => {
+					setCalls += 1;
+					storedParams = { encodings: p.encodings.map((e) => ({ ...e })) };
+				}
+			};
+			// 4K screen capped to 1080p @ 15fps -> scaleResolutionDownBy = 2.0, maxFramerate = 15
+			const track4k = { getSettings: () => ({ width: 3840, height: 2160 }) };
+			await client._applyVideoSenderParameters(mockSender, track4k, {
+				maxWidth: 1920,
+				maxHeight: 1080,
+				maxFramerate: 15
+			});
+			assert.equal(setCalls, 1);
+			assert.equal(storedParams.encodings[0].maxFramerate, 15);
+			assert.equal(storedParams.encodings[0].scaleResolutionDownBy, 2);
+
+			// Smaller 720p source with 1080p cap -> never upscales (scaleResolutionDownBy = 1.0)
+			const track720 = { getSettings: () => ({ width: 1280, height: 720 }) };
+			await client._applyVideoSenderParameters(mockSender, track720, {
+				maxWidth: 1920,
+				maxHeight: 1080,
+				maxFramerate: 15
+			});
+			assert.equal(setCalls, 2);
+			assert.equal(storedParams.encodings[0].scaleResolutionDownBy, 1);
+
+			console.log('  ✓ Video capture prefs, track constraints, UI Fit/Crop & Layer 2 sender params verified');
 		}
 
 		console.log('\n>>> ALL UTILS AND PLATFORM TESTS PASSED! <<<\n');

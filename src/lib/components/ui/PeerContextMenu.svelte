@@ -10,6 +10,7 @@
 
 	let isPeerInRoom = $derived(target ? cotilla.peers.has(target.peerAddr) : false);
 	let isPinned = $derived(target?.viewId ? ui.pinnedViewId === target.viewId : false);
+	let fitMode = $derived(target?.viewId ? ui.getTileFitMode(target.viewId) : 'contain');
 
 	// Dynamically clamp menu coordinates inside the viewport
 	let menuPos = $derived.by(() => {
@@ -212,7 +213,7 @@
 				</div>
 			{/if}
 
-			<!-- Call Stage Actions (Pin / Unpin) -->
+			<!-- Call Stage Actions (Pin / Unpin & Video Fit / Crop) -->
 			{#if target.viewId}
 				<button
 					type="button"
@@ -222,6 +223,38 @@
 					<Icon name={isPinned ? 'keep_off' : 'push_pin'} class="text-[16px] text-pinned" />
 					<span>{isPinned ? 'Unpin from Stage' : 'Pin to Stage'}</span>
 				</button>
+
+				{#if target.hasVideo}
+					<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-surface-container-low/70 border border-white/5 my-0.5">
+						<span class="font-headline text-xs font-medium text-on-surface">Video Fit</span>
+						<div class="flex items-center p-0.5 rounded-full bg-surface-container-high border border-white/5">
+							<button
+								type="button"
+								class="px-2.5 py-0.5 rounded-full text-[11px] font-headline font-semibold transition-colors cursor-pointer {fitMode === 'contain'
+									? 'bg-primary text-on-primary shadow-sm'
+									: 'text-on-surface-variant hover:text-on-surface'}"
+								onclick={(e) => {
+									e.stopPropagation();
+									if (target?.viewId) ui.setTileFitMode(target.viewId, 'contain');
+								}}
+							>
+								Fit
+							</button>
+							<button
+								type="button"
+								class="px-2.5 py-0.5 rounded-full text-[11px] font-headline font-semibold transition-colors cursor-pointer {fitMode === 'cover'
+									? 'bg-primary text-on-primary shadow-sm'
+									: 'text-on-surface-variant hover:text-on-surface'}"
+								onclick={(e) => {
+									e.stopPropagation();
+									if (target?.viewId) ui.setTileFitMode(target.viewId, 'cover');
+								}}
+							>
+								Crop
+							</button>
+						</div>
+					</div>
+				{/if}
 			{/if}
 
 			<!-- Room Actions (DMs, Details, Eviction) -->

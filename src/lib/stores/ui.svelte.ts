@@ -1,4 +1,5 @@
-import type { LayoutMode } from '../types';
+import { SvelteMap } from 'svelte/reactivity';
+import type { LayoutMode, VideoFitMode } from '../types';
 
 export interface EvictTarget {
 	peer: string;
@@ -22,6 +23,7 @@ export interface PeerContextMenuTarget {
 	invitedBy?: string;
 	latencyMs?: number;
 	isScreen?: boolean;
+	hasVideo?: boolean;
 	viewId?: string;
 	title?: string;
 	x: number;
@@ -41,6 +43,15 @@ class UIStore {
 	mobileSidebarOpen = $state(false);
 	isFullscreen = $state(false);
 	peerContextMenu = $state<PeerContextMenuTarget | null>(null);
+	tileFitModes = new SvelteMap<string, VideoFitMode>();
+
+	getTileFitMode(viewId: string): VideoFitMode {
+		return this.tileFitModes.get(viewId) ?? 'contain';
+	}
+
+	setTileFitMode(viewId: string, mode: VideoFitMode) {
+		this.tileFitModes.set(viewId, mode);
+	}
 
 	openPeerContextMenu(target: PeerContextMenuTarget) {
 		this.peerContextMenu = target;
@@ -139,6 +150,7 @@ class UIStore {
 		this.pinnedViewId = null;
 		this.mobileSidebarOpen = false;
 		this.peerContextMenu = null;
+		this.tileFitModes.clear();
 		this.exitFullscreen();
 	}
 }

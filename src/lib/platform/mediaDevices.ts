@@ -100,7 +100,40 @@ export async function acquireAudioStream(
 	return navigator.mediaDevices.getUserMedia({ audio: constraints });
 }
 
-export async function acquireVideoStream(deviceId?: string): Promise<MediaStream> {
+export const VIDEO_RESOLUTION_MAP: Record<string, { width: number; height: number } | null> = {
+	'360p': { width: 640, height: 360 },
+	'480p': { width: 640, height: 480 },
+	'720p': { width: 1280, height: 720 },
+	'1080p': { width: 1920, height: 1080 },
+	'1440p': { width: 2560, height: 1440 },
+	native: null
+};
+
+export interface VideoConstraintsOptions {
+	deviceId?: string;
+	width?: number;
+	height?: number;
+	frameRate?: number;
+}
+
+export function buildCameraTrackConstraints(opts: VideoConstraintsOptions = {}): MediaTrackConstraints {
+	const width = opts.width ?? 1280;
+	const height = opts.height ?? 720;
+	const fps = opts.frameRate ?? 30;
+	const c: MediaTrackConstraints = {
+		width: { ideal: width },
+		height: { ideal: height },
+		frameRate: { ideal: fps, max: fps }
+	};
+	if (opts.deviceId) {
+		c.deviceId = { exact: opts.deviceId };
+	}
+	return c;
+}
+
+export async function acquireVideoStream(
+	optionsOrDeviceId?: string | VideoConstraintsOptions
+): Promise<MediaStream> {
 	if (typeof window !== 'undefined' && window.isSecureContext === false) {
 		throw new Error('Camera access requires HTTPS or localhost (blocked on insecure HTTP origins).');
 	}
@@ -108,20 +141,43 @@ export async function acquireVideoStream(deviceId?: string): Promise<MediaStream
 		throw new Error('Camera access is not supported in this browser.');
 	}
 
-	const constraints: MediaTrackConstraints = {
-		width: { ideal: 1280 },
-		height: { ideal: 720 },
-		frameRate: { ideal: 30 }
-	};
+	const opts: VideoConstraintsOptions =
+		typeof optionsOrDeviceId === 'string'
+			? { deviceId: optionsOrDeviceId }
+			: optionsOrDeviceId || {};
+	const constraints = buildCameraTrackConstraints(opts);
 
-	if (deviceId) {
-		constraints.deviceId = { exact: deviceId };
+	const stream = await navigator.mediaDevices.getUserMedia({ video: constraints });
+	const track = stream.getVideoTracks()[0];
+	if (track && 'contentHint' in track) {
+		try {
+			(track as any).contentHint = 'motion';
+		} catch {}
 	}
-
-	return navigator.mediaDevices.getUserMedia({ video: constraints });
+	return stream;
 }
 
-export async function acquireScreenStream(): Promise<MediaStream> {
+export interface ScreenConstraintsOptions {
+	maxWidth?: number;
+	maxHeight?: number;
+	frameRate?: number;
+}
+
+export function buildScreenTrackConstraints(opts: ScreenConstraintsOptions = {}): MediaTrackConstraints {
+	const fps = opts.frameRate ?? 15;
+	const c: Record<string, any> = {
+		cursor: 'always',
+		displaySurface: 'monitor',
+		frameRate: { ideal: fps, max: fps }
+	};
+	if (opts.maxWidth && opts.maxHeight) {
+		c.width = { max: opts.maxWidth };
+		c.height = { max: opts.maxHeight };
+	}
+	return c as MediaTrackConstraints;
+}
+
+export async function acquireScreenStream(opts: ScreenConstraintsOptions = {}): Promise<MediaStream> {
 	if (typeof window !== 'undefined' && window.isSecureContext === false) {
 		throw new Error('Screen sharing requires HTTPS or localhost (blocked on insecure HTTP origins).');
 	}
@@ -129,30 +185,39 @@ export async function acquireScreenStream(): Promise<MediaStream> {
 		throw new Error('Screen sharing is not supported in this browser.');
 	}
 
+	const videoConstraints = buildScreenTrackConstraints(opts);
+	const applyContentHint = (stream: MediaStream) => {
+		const track = stream.getVideoTracks()[0];
+		if (track && 'contentHint' in track) {
+			try {
+				(track as any).contentHint = 'detail';
+			} catch {}
+		}
+		return stream;
+	};
+
 	try {
-		return await navigator.mediaDevices.getDisplayMedia({
-			video: {
-				cursor: 'always',
-				displaySurface: 'monitor'
-			} as any,
-			audio: {
-				echoCancellation: false,
-				noiseSuppression: false,
-				autoGainControl: false,
-				systemAudio: 'include'
-			} as any
-		});
+		return applyContentHint(
+			await navigator.mediaDevices.getDisplayMedia({
+				video: videoConstraints as any,
+				audio: {
+					echoCancellation: false,
+					noiseSuppression: false,
+					autoGainControl: false,
+					systemAudio: 'include'
+				} as any
+			})
+		);
 	} catch (err: unknown) {
 		// Some browsers fail if audio is requested but unavailable; fallback to video-only
 		if (err instanceof Error && err.name !== 'NotAllowedError') {
 			try {
-				return await navigator.mediaDevices.getDisplayMedia({
-					video: {
-						cursor: 'always',
-						displaySurface: 'monitor'
-					} as any,
-					audio: false
-				});
+				return applyContentHint(
+					await navigator.mediaDevices.getDisplayMedia({
+						video: videoConstraints as any,
+						audio: false
+					})
+				);
 			} catch {}
 		}
 		throw err;

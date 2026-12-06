@@ -17,8 +17,12 @@ import {
 	acquireVideoStream,
 	audioHardwareConstraintKey,
 	buildAudioTrackConstraints,
+	buildCameraTrackConstraints,
+	buildScreenTrackConstraints,
 	stopMediaStream,
-	type AudioConstraintsOptions
+	type AudioConstraintsOptions,
+	type ScreenConstraintsOptions,
+	type VideoConstraintsOptions
 } from '../platform/mediaDevices';
 import { notifications } from './notifications.svelte';
 
@@ -56,6 +60,8 @@ export class CallStore {
 	private audioPipelineEpoch = 0;
 	private statusCallback: ((status: AudioProcessorStatus) => void) | null = null;
 	private localScreenStartedAt = 0;
+	private camVideoParams: { maxFramerate?: number; maxWidth?: number; maxHeight?: number } | null = null;
+	private screenVideoParams: { maxFramerate?: number; maxWidth?: number; maxHeight?: number } | null = null;
 	private callTimerInterval: ReturnType<typeof setInterval> | null = null;
 	private audioAnalysers = new Map<string, RmsMeterHandle>();
 	private remoteCallPresence = new Map<string, any>();
@@ -289,15 +295,61 @@ export class CallStore {
 		if (!client) return;
 		if (this.screenSharing && this.screenStream) {
 			const scrTrack = this.screenStream.getVideoTracks()[0] || null;
-			await client.setLocalMediaTracks({ videoTrack: scrTrack, videoKind: 'screen' });
+			await client.setLocalMediaTracks({
+				videoTrack: scrTrack,
+				videoKind: 'screen',
+				videoParams: this.screenVideoParams
+			});
 		} else if (this.camEnabled && this.camStream) {
 			const camTrack = this.camStream.getVideoTracks()[0] || null;
-			await client.setLocalMediaTracks({ videoTrack: camTrack, videoKind: 'cam' });
+			await client.setLocalMediaTracks({
+				videoTrack: camTrack,
+				videoKind: 'cam',
+				videoParams: this.camVideoParams
+			});
 		} else {
-			await client.setLocalMediaTracks({ videoTrack: null, videoKind: null });
+			await client.setLocalMediaTracks({ videoTrack: null, videoKind: null, videoParams: null });
 		}
 		if (this.callScopeID) {
 			await client.updateCallOptions(this.callScopeID, this.currentCallOptions());
+		}
+	}
+
+	async applyVideoCapturePrefs(
+		client: any,
+		camOpts: VideoConstraintsOptions,
+		screenOpts: ScreenConstraintsOptions
+	) {
+		this.camVideoParams = {
+			maxFramerate: camOpts.frameRate,
+			maxWidth: camOpts.width,
+			maxHeight: camOpts.height
+		};
+		this.screenVideoParams = {
+			maxFramerate: screenOpts.frameRate,
+			maxWidth: screenOpts.maxWidth,
+			maxHeight: screenOpts.maxHeight
+		};
+
+		const camTrack = this.camStream?.getVideoTracks()[0];
+		if (camTrack && typeof camTrack.applyConstraints === 'function') {
+			try {
+				await camTrack.applyConstraints(buildCameraTrackConstraints(camOpts));
+			} catch {}
+		}
+		const scrTrack = this.screenStream?.getVideoTracks()[0];
+		if (scrTrack && typeof scrTrack.applyConstraints === 'function') {
+			try {
+				await scrTrack.applyConstraints(buildScreenTrackConstraints(screenOpts));
+			} catch {}
+		}
+
+		if (client && typeof client.updateVideoSenderParameters === 'function') {
+			if (this.screenSharing && this.screenStream) {
+				await client.updateVideoSenderParameters(this.screenVideoParams);
+			} else if (this.camEnabled && this.camStream) {
+				await client.updateVideoSenderParameters(this.camVideoParams);
+			}
 		}
 	}
 
@@ -543,7 +595,12 @@ export class CallStore {
 		);
 	}
 
-	async toggleCam(client: any, me: { address: string } | null, target: CallTarget, deviceId?: string) {
+	async toggleCam(
+		client: any,
+		me: { address: string } | null,
+		target: CallTarget,
+		videoOpts?: string | VideoConstraintsOptions
+	) {
 		if (!this.callJoined) {
 			await this.joinCall(client, me, target);
 			if (!this.callJoined) return;
@@ -551,7 +608,14 @@ export class CallStore {
 
 		if (!this.camEnabled) {
 			try {
-				const stream = await acquireVideoStream(deviceId || undefined);
+				const resolved: VideoConstraintsOptions =
+					typeof videoOpts === 'string' ? { deviceId: videoOpts } : videoOpts || {};
+				this.camVideoParams = {
+					maxFramerate: resolved.frameRate,
+					maxWidth: resolved.width,
+					maxHeight: resolved.height
+				};
+				const stream = await acquireVideoStream(resolved);
 				this.camStream = stream;
 				this.camEnabled = true;
 				const videoTrack = stream.getVideoTracks()[0] || null;
@@ -580,13 +644,27 @@ export class CallStore {
 		this.syncLocalCallParticipant(me);
 	}
 
-	async switchVideoInput(client: any, me: { address: string } | null, deviceId: string) {
+	async switchVideoInput(
+		client: any,
+		me: { address: string } | null,
+		videoOpts: string | VideoConstraintsOptions
+	) {
 		if (!this.callJoined || !this.camEnabled) return;
 		await this.disableCam(client, me);
-		await this.toggleCam(client, me, { scopeID: this.callScopeID || '', isDM: this.callIsDM }, deviceId);
+		await this.toggleCam(
+			client,
+			me,
+			{ scopeID: this.callScopeID || '', isDM: this.callIsDM },
+			videoOpts
+		);
 	}
 
-	async toggleScreenShare(client: any, me: { address: string } | null, target: CallTarget) {
+	async toggleScreenShare(
+		client: any,
+		me: { address: string } | null,
+		target: CallTarget,
+		screenOpts?: ScreenConstraintsOptions
+	) {
 		if (!this.callJoined) {
 			await this.joinCall(client, me, target);
 			if (!this.callJoined) return;
@@ -594,7 +672,13 @@ export class CallStore {
 
 		if (!this.screenSharing) {
 			try {
-				const stream = await acquireScreenStream();
+				const resolved = screenOpts || {};
+				this.screenVideoParams = {
+					maxFramerate: resolved.frameRate,
+					maxWidth: resolved.maxWidth,
+					maxHeight: resolved.maxHeight
+				};
+				const stream = await acquireScreenStream(resolved);
 				this.screenStream = stream;
 				this.screenSharing = true;
 				this.localScreenStartedAt = Date.now();

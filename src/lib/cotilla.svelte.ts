@@ -2,7 +2,9 @@ import type {
 	ChatMessage,
 	EchoCancellationMode,
 	NoiseSuppressionMode,
-	PeerInfo
+	PeerInfo,
+	ScreenResolutionPreset,
+	WebcamResolutionPreset
 } from './types';
 import { formatError, normalizeAttachmentMeta, parseInviteInput, short } from './utils/format';
 import {
@@ -149,8 +151,48 @@ export class CotillaStore {
 	set selectedVideoInputId(id: string) {
 		this.devices.selectedVideoInputId = id;
 		if (this.calls.callJoined && this.calls.camEnabled) {
-			void this.calls.switchVideoInput(this.client, this.room.me, id);
+			void this.calls.switchVideoInput(
+				this.client,
+				this.room.me,
+				this.devices.getCameraConstraintsOptions(id)
+			);
 		}
+	}
+
+	get camResolution(): WebcamResolutionPreset { return this.devices.camResolution; }
+	set camResolution(val: WebcamResolutionPreset) {
+		this.devices.camResolution = val;
+		this.devices.persistVideoPrefs();
+		void this.applyVideoCapturePrefs();
+	}
+
+	get camFps(): number { return this.devices.camFps; }
+	set camFps(val: number) {
+		this.devices.camFps = val;
+		this.devices.persistVideoPrefs();
+		void this.applyVideoCapturePrefs();
+	}
+
+	get screenMaxResolution(): ScreenResolutionPreset { return this.devices.screenMaxResolution; }
+	set screenMaxResolution(val: ScreenResolutionPreset) {
+		this.devices.screenMaxResolution = val;
+		this.devices.persistVideoPrefs();
+		void this.applyVideoCapturePrefs();
+	}
+
+	get screenMaxFps(): number { return this.devices.screenMaxFps; }
+	set screenMaxFps(val: number) {
+		this.devices.screenMaxFps = val;
+		this.devices.persistVideoPrefs();
+		void this.applyVideoCapturePrefs();
+	}
+
+	async applyVideoCapturePrefs() {
+		await this.calls.applyVideoCapturePrefs(
+			this.client,
+			this.devices.getCameraConstraintsOptions(),
+			this.devices.getScreenConstraintsOptions()
+		);
 	}
 
 	get availableAudioInputs() { return this.devices.availableAudioInputs; }
@@ -898,12 +940,17 @@ export class CotillaStore {
 			this.client,
 			this.room.me,
 			this.currentCallTarget(),
-			this.devices.selectedVideoInputId
+			this.devices.getCameraConstraintsOptions()
 		);
 	}
 
 	async toggleScreenShare() {
-		await this.calls.toggleScreenShare(this.client, this.room.me, this.currentCallTarget());
+		await this.calls.toggleScreenShare(
+			this.client,
+			this.room.me,
+			this.currentCallTarget(),
+			this.devices.getScreenConstraintsOptions()
+		);
 	}
 
 	async stopScreenShare() {

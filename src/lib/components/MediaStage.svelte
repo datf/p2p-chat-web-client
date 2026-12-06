@@ -101,11 +101,16 @@
 			invitedBy: peer?.invitedBy,
 			latencyMs: peer?.latencyMs,
 			isScreen: view.kind === 'screen',
+			hasVideo: view.hasVideo,
 			viewId: view.id,
 			title: view.title,
 			x: coords.x,
 			y: coords.y
 		});
+	}
+
+	function canOpenTileMenu(view: CallView): boolean {
+		return !view.isLocal || view.hasVideo || ui.layoutMode === 'stage';
 	}
 
 	function toggleFullscreen() {
@@ -197,7 +202,8 @@
 				<VideoTile
 					view={layout.stageView}
 					gain={cotilla.getPeerGain(layout.stageView.peerAddr)}
-					onopenmenu={!layout.stageView.isLocal ? (coords) => openTileMenu(layout.stageView!, coords) : undefined}
+					fitMode={ui.getTileFitMode(layout.stageView.id)}
+					onopenmenu={canOpenTileMenu(layout.stageView) ? (coords) => openTileMenu(layout.stageView!, coords) : undefined}
 				/>
 			</div>
 		{:else if ui.layoutMode === 'split'}
@@ -207,7 +213,8 @@
 					<VideoTile
 						view={v}
 						gain={cotilla.getPeerGain(v.peerAddr)}
-						onopenmenu={!v.isLocal ? (coords) => openTileMenu(v, coords) : undefined}
+						fitMode={ui.getTileFitMode(v.id)}
+						onopenmenu={canOpenTileMenu(v) ? (coords) => openTileMenu(v, coords) : undefined}
 					/>
 				{/each}
 			</div>
@@ -219,7 +226,8 @@
 						view={layout.stageView}
 						pinned={layout.pinnedViewId === layout.stageView.id}
 						gain={cotilla.getPeerGain(layout.stageView.peerAddr)}
-						onopenmenu={!layout.stageView.isLocal ? (coords) => openTileMenu(layout.stageView!, coords) : undefined}
+						fitMode={ui.getTileFitMode(layout.stageView.id)}
+						onopenmenu={canOpenTileMenu(layout.stageView) ? (coords) => openTileMenu(layout.stageView!, coords) : undefined}
 					/>
 				</div>
 			{/if}
@@ -233,8 +241,9 @@
 								compact={true}
 								pinned={layout.pinnedViewId === v.id}
 								gain={cotilla.getPeerGain(v.peerAddr)}
+								fitMode={ui.getTileFitMode(v.id)}
 								onclick={() => handleCarouselClick(v.id)}
-								onopenmenu={!v.isLocal ? (coords) => openTileMenu(v, coords) : undefined}
+								onopenmenu={canOpenTileMenu(v) ? (coords) => openTileMenu(v, coords) : undefined}
 							/>
 						</div>
 					{/each}

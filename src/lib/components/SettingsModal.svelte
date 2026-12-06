@@ -607,6 +607,77 @@
 						</select>
 					</div>
 
+					<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+						<div class="flex flex-col gap-1.5">
+							<label for="cam-res-select" class="font-headline text-xs font-semibold text-outline uppercase tracking-wider">
+								Webcam Resolution
+							</label>
+							<select
+								id="cam-res-select"
+								bind:value={cotilla.camResolution}
+								class="w-full bg-surface-container-low border border-white/10 rounded-xl px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary"
+							>
+								<option value="360p">360p (640×360)</option>
+								<option value="480p">480p (640×480)</option>
+								<option value="720p">720p (1280×720)</option>
+								<option value="1080p">1080p (1920×1080)</option>
+							</select>
+						</div>
+
+						<div class="flex flex-col gap-1.5">
+							<label for="cam-fps-select" class="font-headline text-xs font-semibold text-outline uppercase tracking-wider">
+								Webcam FPS
+							</label>
+							<select
+								id="cam-fps-select"
+								bind:value={cotilla.camFps}
+								class="w-full bg-surface-container-low border border-white/10 rounded-xl px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary"
+							>
+								<option value={10}>10 FPS</option>
+								<option value={15}>15 FPS</option>
+								<option value={24}>24 FPS</option>
+								<option value={30}>30 FPS</option>
+							</select>
+						</div>
+
+						<div class="flex flex-col gap-1.5">
+							<label for="screen-res-select" class="font-headline text-xs font-semibold text-outline uppercase tracking-wider">
+								Max Screen Resolution
+							</label>
+							<select
+								id="screen-res-select"
+								bind:value={cotilla.screenMaxResolution}
+								class="w-full bg-surface-container-low border border-white/10 rounded-xl px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary"
+							>
+								<option value="720p">720p (1280×720)</option>
+								<option value="1080p">1080p (1920×1080)</option>
+								<option value="1440p">1440p (2560×1440)</option>
+								<option value="native">Native (Uncapped)</option>
+							</select>
+						</div>
+
+						<div class="flex flex-col gap-1.5">
+							<label for="screen-fps-select" class="font-headline text-xs font-semibold text-outline uppercase tracking-wider">
+								Max Screen FPS
+							</label>
+							<select
+								id="screen-fps-select"
+								bind:value={cotilla.screenMaxFps}
+								class="w-full bg-surface-container-low border border-white/10 rounded-xl px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary"
+							>
+								<option value={5}>5 FPS</option>
+								<option value={10}>10 FPS</option>
+								<option value={15}>15 FPS</option>
+								<option value={24}>24 FPS</option>
+								<option value={30}>30 FPS</option>
+							</select>
+						</div>
+					</div>
+
+					<p class="font-body text-xs text-on-surface-variant">
+						Browsers apply resolution and FPS as best-effort caps; outbound WebRTC encoding enforces maximums automatically.
+					</p>
+
 					<div class="flex flex-col gap-3">
 						<div class="flex items-center justify-between">
 							<span class="font-headline text-sm font-semibold text-on-surface">Video Preview</span>

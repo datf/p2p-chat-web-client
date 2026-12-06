@@ -131,3 +131,14 @@ export interface AudioProcessingPrefs {
 	autoGainControl: boolean;
 	voiceIsolation: boolean;
 }
+
+export type WebcamResolutionPreset = '360p' | '480p' | '720p' | '1080p';
+export type ScreenResolutionPreset = '720p' | '1080p' | '1440p' | 'native';
+export type VideoFitMode = 'contain' | 'cover';
+
+export interface VideoCapturePrefs {
+	camResolution: WebcamResolutionPreset;
+	camFps: number;
+	screenMaxResolution: ScreenResolutionPreset;
+	screenMaxFps: number;
+}
