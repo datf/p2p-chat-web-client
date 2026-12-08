@@ -228,7 +228,11 @@ function createMockWasm() {
 	const wasm = {
 		hooks,
 		sentMessages: [],
+		editedMessages: [],
+		deletedMessages: [],
 		sentDMs: [],
+		editedDMs: [],
+		deletedDMs: [],
 		callsJoined: [],
 		callsLeft: [],
 		callOptsUpdated: [],
@@ -267,7 +271,16 @@ function createMockWasm() {
 		signSignaling: (type) => JSON.stringify({ type, from: myAddr }),
 		sendMessage: (text) => {
 			wasm.sentMessages.push(text);
-			return JSON.stringify({ ok: true });
+			const id = `msg-${wasm.sentMessages.length}`;
+			return JSON.stringify({ ok: true, msg_id: id, timestamp: Date.now() });
+		},
+		editMessage: (msgID, text) => {
+			wasm.editedMessages.push({ msgID, text });
+			return JSON.stringify({ ok: true, msg_id: `edit-${wasm.editedMessages.length}`, timestamp: Date.now() });
+		},
+		deleteMessage: (msgID) => {
+			wasm.deletedMessages.push({ msgID });
+			return JSON.stringify({ ok: true, msg_id: `del-${wasm.deletedMessages.length}`, timestamp: Date.now() });
 		},
 		sendDirectInvite: (peer, kind, title) =>
 			JSON.stringify({
@@ -278,7 +291,16 @@ function createMockWasm() {
 		registerDMSession: () => JSON.stringify({ status: 'ok' }),
 		sendDMMessage: (peer, roomID, roomKey, text) => {
 			wasm.sentDMs.push({ peer, roomID, roomKey, text });
-			return JSON.stringify({ status: 'ok' });
+			const id = `dm-msg-${wasm.sentDMs.length}`;
+			return JSON.stringify({ status: 'ok', msg_id: id, timestamp: Date.now() });
+		},
+		editDMMessage: (peer, roomID, roomKey, msgID, text) => {
+			wasm.editedDMs.push({ peer, roomID, roomKey, msgID, text });
+			return JSON.stringify({ status: 'ok', msg_id: `dm-edit-${wasm.editedDMs.length}`, timestamp: Date.now() });
+		},
+		deleteDMMessage: (peer, roomID, roomKey, msgID) => {
+			wasm.deletedDMs.push({ peer, roomID, roomKey, msgID });
+			return JSON.stringify({ status: 'ok', msg_id: `dm-del-${wasm.deletedDMs.length}`, timestamp: Date.now() });
 		},
 		shareAttachment: (name, mime, bytes) => {
 			const fid = `fid-${name}`;
@@ -321,6 +343,8 @@ function createMockWasm() {
 		sendCallSignal: () => JSON.stringify({ status: 'ok' }),
 
 		setOnMessage: (fn) => (hooks.onMessage = fn),
+		setOnMessageEdit: (fn) => (hooks.onMessageEdit = fn),
+		setOnMessageDelete: (fn) => (hooks.onMessageDelete = fn),
 		setOnAttachmentOffer: (fn) => (hooks.onAttachmentOffer = fn),
 		setOnAttachmentProgress: (fn) => (hooks.onAttachmentProgress = fn),
 		setOnAttachment: (fn) => (hooks.onAttachment = fn),
@@ -331,6 +355,8 @@ function createMockWasm() {
 		setOnDirectInvite: (fn) => (hooks.onDirectInvite = fn),
 		setOnInviteResponse: (fn) => (hooks.onInviteResponse = fn),
 		setOnDMMessage: (fn) => (hooks.onDMMessage = fn),
+		setOnDMMessageEdit: (fn) => (hooks.onDMMessageEdit = fn),
+		setOnDMMessageDelete: (fn) => (hooks.onDMMessageDelete = fn),
 		setOnPeerJoined: (fn) => (hooks.onPeerJoined = fn),
 		setOnPeerLeft: (fn) => (hooks.onPeerLeft = fn),
 		setOnMemberEvicted: (fn) => (hooks.onMemberEvicted = fn),
@@ -485,16 +511,33 @@ async function main() {
 
 		cotilla.sendMessage('Hello mesh!');
 		mockWasm.hooks.onMessage(
-			JSON.stringify({ author_pub_key: bob, timestamp: 1700000100 }),
+			JSON.stringify({ msg_id: 'bob-msg-1', author_pub_key: bob, timestamp: 1700000100 }),
 			JSON.stringify({ text: 'Hi Alice from Bob' })
 		);
 		mockWasm.hooks.onMessage(
-			JSON.stringify({ author_pub_key: carol, timestamp: 1700000200 }),
+			JSON.stringify({ msg_id: 'carol-msg-1', author_pub_key: carol, timestamp: 1700000200 }),
 			JSON.stringify({ text: 'Hi all from Carol' })
 		);
 		const mainMsgs = (cotilla.messages.get('main') || []).filter((m) => m.scopeID === 'main' && m.type === 'text');
 		assert.equal(mainMsgs.length, 3);
-		console.log('  ✓ 3+ peer mesh status.online, discovery & group messages verified');
+		const aliceGroupMsg = mainMsgs.find((m) => m.mine);
+		assert.ok(aliceGroupMsg && aliceGroupMsg.id === 'msg-1');
+		assert.equal(cotilla.editMessage('main', aliceGroupMsg.id, 'Hello edited mesh!'), true);
+		assert.equal(mockWasm.editedMessages.length, 1);
+		assert.equal((cotilla.messages.get('main') || []).find((m) => m.id === 'msg-1')?.text, 'Hello edited mesh!');
+		assert.equal((cotilla.messages.get('main') || []).find((m) => m.id === 'msg-1')?.edited, true);
+		mockWasm.hooks.onMessageEdit(
+			JSON.stringify({ author_pub_key: bob, timestamp: 1700000300 }),
+			'bob-msg-1',
+			'Hi Alice from Bob (updated)'
+		);
+		assert.equal((cotilla.messages.get('main') || []).find((m) => m.id === 'bob-msg-1')?.text, 'Hi Alice from Bob (updated)');
+		mockWasm.hooks.onMessageDelete(JSON.stringify({ author_pub_key: carol, timestamp: 1700000400 }), 'carol-msg-1');
+		assert.equal((cotilla.messages.get('main') || []).find((m) => m.id === 'carol-msg-1')?.deleted, true);
+		assert.equal(cotilla.deleteMessage('main', aliceGroupMsg.id), true);
+		assert.equal(mockWasm.deletedMessages.length, 1);
+		assert.equal((cotilla.messages.get('main') || []).find((m) => m.id === 'msg-1')?.deleted, true);
+		console.log('  ✓ 3+ peer mesh status.online, discovery & group messages (incl. edit/delete) verified');
 
 		// 4. Concurrent 1:1 DM isolation & attachment gating
 		cotilla.startDM(bob);
@@ -708,12 +751,31 @@ async function main() {
 		assert.equal(cotilla.callIsDM, true);
 		assert.equal(cotilla.activeSessionId, bob);
 		assert.equal(cotilla.sendMessage('Still allowed in DM'), true);
+		const dmSelfMsg = (cotilla.messages.get(bob) || []).find((m) => m.text === 'Still allowed in DM');
+		assert.ok(dmSelfMsg && dmSelfMsg.id.startsWith('dm-msg-'), 'DM message must have canonical msg_id');
+		assert.equal(cotilla.editMessage(bob, dmSelfMsg.id, 'Edited DM after eviction'), true);
+		assert.equal(mockWasm.editedDMs.length, 1);
+		assert.equal((cotilla.messages.get(bob) || []).find((m) => m.id === dmSelfMsg.id)?.text, 'Edited DM after eviction');
+		assert.equal((cotilla.messages.get(bob) || []).find((m) => m.id === dmSelfMsg.id)?.edited, true);
+		assert.equal(cotilla.deleteMessage(bob, dmSelfMsg.id), true);
+		assert.equal(mockWasm.deletedDMs.length, 1);
+		assert.equal((cotilla.messages.get(bob) || []).find((m) => m.id === dmSelfMsg.id)?.deleted, true);
 
-		mockWasm.hooks.onDMMessage(bob, `dm-${bob}`, 'Still receiving DM after group eviction');
-		assert.ok((cotilla.messages.get(bob) || []).some((m) => m.scopeID === bob && m.text === 'Still receiving DM after group eviction'));
+		mockWasm.hooks.onDMMessage(bob, `dm-${bob}`, 'Still receiving DM after group eviction', 'dm-remote-1');
+		assert.ok((cotilla.messages.get(bob) || []).some((m) => m.scopeID === bob && m.id === 'dm-remote-1' && m.text === 'Still receiving DM after group eviction'));
+		mockWasm.hooks.onDMMessageEdit(bob, `dm-${bob}`, 'dm-remote-1', 'Updated remote DM', Date.now());
+		assert.equal((cotilla.messages.get(bob) || []).find((m) => m.id === 'dm-remote-1')?.text, 'Updated remote DM');
+		assert.equal((cotilla.messages.get(bob) || []).find((m) => m.id === 'dm-remote-1')?.edited, true);
+		mockWasm.hooks.onDMMessageDelete(bob, `dm-${bob}`, 'dm-remote-1');
+		assert.equal((cotilla.messages.get(bob) || []).find((m) => m.id === 'dm-remote-1')?.deleted, true);
+
+		await cotilla.copyMessageText('Copied line');
+		assert.equal(clipboardWritten.at(-1), 'Copied line');
 
 		cotilla.switchSession('main');
 		assert.equal(cotilla.sendMessage('blocked in main'), false, 'Group messaging must be locked after eviction');
+		assert.equal(cotilla.editMessage('main', 'msg-1', 'blocked edit'), false, 'Group edit must be blocked after eviction');
+		assert.equal(cotilla.deleteMessage('main', 'msg-1'), false, 'Group delete must be blocked after eviction');
 		await cotilla.joinGroupCall();
 		assert.equal(cotilla.callIsDM, true, 'Group call join must be blocked while evicted without breaking DM call');
 

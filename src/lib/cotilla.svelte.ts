@@ -455,13 +455,14 @@ export class CotillaStore {
 
 		this.client.on('message', (ev: any) => {
 			if (this.room.isEvicted) return;
-			const key = `${ev.author}:${ev.ts}:${ev.text}`;
-			if (this.chat.seenMessageKeys.has(key)) return;
-			this.chat.seenMessageKeys.add(key);
+			const msgId =
+				ev.msgID ||
+				ev.envelope?.msg_id ||
+				`msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 			const isMine = this.room.me ? ev.author === this.room.me.address : false;
 			this.chat.appendChatMessage({
-				id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+				id: msgId,
 				type: 'text',
 				author: ev.author,
 				shortAuthor: short(ev.author),
@@ -470,6 +471,20 @@ export class CotillaStore {
 				mine: isMine,
 				scopeID: 'main'
 			});
+		});
+
+		this.client.on('messageEdited', (ev: any) => {
+			if (this.room.isEvicted) return;
+			if (ev?.targetMsgID && typeof ev.text === 'string') {
+				this.chat.applyMessageEdit('main', ev.targetMsgID, ev.text, ev.ts || Date.now());
+			}
+		});
+
+		this.client.on('messageDeleted', (ev: any) => {
+			if (this.room.isEvicted) return;
+			if (ev?.targetMsgID) {
+				this.chat.applyMessageDelete('main', ev.targetMsgID);
+			}
 		});
 
 		// DMs stay active even if the user is evicted from the group channel (AGENTS.md DM isolation)
@@ -487,8 +502,9 @@ export class CotillaStore {
 			}
 			if (!targetSessionId) return;
 
+			const msgId = ev.msgID || `dm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 			this.chat.appendChatMessage({
-				id: `dm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+				id: msgId,
 				type: 'text',
 				author: ev.author,
 				shortAuthor: short(ev.author),
@@ -497,6 +513,22 @@ export class CotillaStore {
 				mine: isMine,
 				scopeID: targetSessionId
 			});
+		});
+
+		this.client.on('dmMessageEdited', (ev: any) => {
+			const byRoom = ev?.roomID ? this.chat.findSessionByRoomID(ev.roomID) : undefined;
+			const targetSessionId = byRoom?.id || ev?.author;
+			if (targetSessionId && ev?.targetMsgID && typeof ev.text === 'string') {
+				this.chat.applyMessageEdit(targetSessionId, ev.targetMsgID, ev.text, ev.ts || Date.now());
+			}
+		});
+
+		this.client.on('dmMessageDeleted', (ev: any) => {
+			const byRoom = ev?.roomID ? this.chat.findSessionByRoomID(ev.roomID) : undefined;
+			const targetSessionId = byRoom?.id || ev?.author;
+			if (targetSessionId && ev?.targetMsgID) {
+				this.chat.applyMessageDelete(targetSessionId, ev.targetMsgID);
+			}
 		});
 
 		this.client.on('attachmentOffer', (ev: any) => {
@@ -718,14 +750,15 @@ export class CotillaStore {
 				return false;
 			}
 			try {
-				this.client.sendMessage(trimmed);
+				const env = this.client.sendMessage(trimmed);
+				const msgId = env?.msg_id || `mine-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 				const msg: ChatMessage = {
-					id: `mine-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+					id: msgId,
 					type: 'text',
 					author: this.room.me?.address || 'You',
 					shortAuthor: 'You',
 					text: trimmed,
-					ts: Date.now(),
+					ts: env?.timestamp || Date.now(),
 					mine: true,
 					scopeID: 'main'
 				};
@@ -741,14 +774,15 @@ export class CotillaStore {
 		const sess = this.chat.sessions.get(this.chat.activeSessionId);
 		if (sess?.peerAddr && sess.roomID && sess.roomKey) {
 			try {
-				this.client.sendDMMessage(sess.peerAddr, sess.roomID, sess.roomKey, trimmed);
+				const env = this.client.sendDMMessage(sess.peerAddr, sess.roomID, sess.roomKey, trimmed);
+				const msgId = env?.msg_id || `dm-mine-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 				this.chat.appendChatMessage({
-					id: `dm-mine-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+					id: msgId,
 					type: 'text',
 					author: this.room.me?.address || 'You',
 					shortAuthor: 'You',
 					text: trimmed,
-					ts: Date.now(),
+					ts: env?.timestamp || Date.now(),
 					mine: true,
 					scopeID: sess.id
 				});
@@ -760,6 +794,79 @@ export class CotillaStore {
 		}
 		notifications.notifyError('DM session credentials are incomplete.');
 		return false;
+	}
+
+	editMessage(scopeID: string, targetMsgID: string, newText: string): boolean {
+		const trimmed = newText.trim();
+		if (!trimmed || !targetMsgID || !this.client) return false;
+		const scope = scopeID || 'main';
+
+		if (scope === 'main') {
+			if (this.room.isEvicted) {
+				notifications.notifyError('You have been evicted from this burner room.');
+				return false;
+			}
+			try {
+				const env = this.client.editMessage(targetMsgID, trimmed);
+				return this.chat.applyMessageEdit('main', targetMsgID, trimmed, env?.timestamp || Date.now());
+			} catch (err: unknown) {
+				notifications.notifyError(`Failed to edit message: ${formatError(err)}`);
+				return false;
+			}
+		}
+
+		const sess = this.chat.sessions.get(scope);
+		if (sess?.peerAddr && sess.roomID) {
+			try {
+				const env = this.client.editDMMessage(sess.peerAddr, sess.roomID, targetMsgID, trimmed);
+				return this.chat.applyMessageEdit(scope, targetMsgID, trimmed, env?.timestamp || Date.now());
+			} catch (err: unknown) {
+				notifications.notifyError(`Failed to edit DM: ${formatError(err)}`);
+				return false;
+			}
+		}
+		return false;
+	}
+
+	deleteMessage(scopeID: string, targetMsgID: string): boolean {
+		if (!targetMsgID || !this.client) return false;
+		const scope = scopeID || 'main';
+
+		if (scope === 'main') {
+			if (this.room.isEvicted) {
+				notifications.notifyError('You have been evicted from this burner room.');
+				return false;
+			}
+			try {
+				this.client.deleteMessage(targetMsgID);
+				return this.chat.applyMessageDelete('main', targetMsgID);
+			} catch (err: unknown) {
+				notifications.notifyError(`Failed to delete message: ${formatError(err)}`);
+				return false;
+			}
+		}
+
+		const sess = this.chat.sessions.get(scope);
+		if (sess?.peerAddr && sess.roomID) {
+			try {
+				this.client.deleteDMMessage(sess.peerAddr, sess.roomID, targetMsgID);
+				return this.chat.applyMessageDelete(scope, targetMsgID);
+			} catch (err: unknown) {
+				notifications.notifyError(`Failed to delete DM: ${formatError(err)}`);
+				return false;
+			}
+		}
+		return false;
+	}
+
+	async copyMessageText(text: string): Promise<boolean> {
+		const ok = await copyTextToClipboard(text);
+		if (ok) {
+			notifications.notifySuccess('Copied to clipboard');
+		} else {
+			notifications.notifyError('Unable to copy to clipboard');
+		}
+		return ok;
 	}
 
 	startDownloadAttachment(fileID: string) {

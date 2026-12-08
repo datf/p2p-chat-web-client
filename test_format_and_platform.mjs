@@ -42,6 +42,9 @@ async function main() {
 		} = await server.ssrLoadModule('./src/lib/platform/audioProcessing.ts');
 		const { notifications } = await server.ssrLoadModule('./src/lib/stores/notifications.svelte.ts');
 		const { ui } = await server.ssrLoadModule('./src/lib/stores/ui.svelte.ts');
+		const { ChatStore } = await server.ssrLoadModule('./src/lib/stores/chat.svelte.ts');
+		const { isNearBottom, decideChatScrollAction } = await server.ssrLoadModule('./src/lib/utils/scroll.ts');
+		const { extractDroppedFiles, isFileDrag } = await server.ssrLoadModule('./src/lib/utils/dropFiles.ts');
 		const { UI_VERSION } = await server.ssrLoadModule('./src/lib/version.ts');
 
 		// 1. Format utilities
@@ -518,6 +521,118 @@ async function main() {
 			assert.equal(storedParams.encodings[0].scaleResolutionDownBy, 1);
 
 			console.log('  ✓ Video capture prefs, track constraints, UI Fit/Crop & Layer 2 sender params verified');
+		}
+
+		// 11. Scroll controller, drag & drop file extraction, and ChatStore edit/delete transitions
+		{
+			assert.equal(isNearBottom({ scrollTop: 500, scrollHeight: 1000, clientHeight: 460 }), true);
+			assert.equal(isNearBottom({ scrollTop: 400, scrollHeight: 1000, clientHeight: 460 }), false);
+
+			assert.equal(
+				decideChatScrollAction({
+					sessionChanged: true,
+					prevCount: 5,
+					prevLastId: 'm5',
+					nextCount: 5,
+					nextLastId: 'm5',
+					nextLastIsMine: false,
+					pinnedToBottom: false
+				}),
+				'scroll-bottom'
+			);
+			// In-place edit/delete/progress (count unchanged) -> never steal scroll!
+			assert.equal(
+				decideChatScrollAction({
+					sessionChanged: false,
+					prevCount: 5,
+					prevLastId: 'm5',
+					nextCount: 5,
+					nextLastId: 'm5',
+					nextLastIsMine: false,
+					pinnedToBottom: false
+				}),
+				'none'
+			);
+			// Peer message appended while scrolled up -> mark-unread
+			assert.equal(
+				decideChatScrollAction({
+					sessionChanged: false,
+					prevCount: 5,
+					prevLastId: 'm5',
+					nextCount: 6,
+					nextLastId: 'm6',
+					nextLastIsMine: false,
+					pinnedToBottom: false
+				}),
+				'mark-unread'
+			);
+			// Own message appended while scrolled up -> scroll-bottom
+			assert.equal(
+				decideChatScrollAction({
+					sessionChanged: false,
+					prevCount: 5,
+					prevLastId: 'm5',
+					nextCount: 6,
+					nextLastId: 'm6',
+					nextLastIsMine: true,
+					pinnedToBottom: false
+				}),
+				'scroll-bottom'
+			);
+
+			// Drag & drop filtering
+			assert.equal(isFileDrag({ dataTransfer: { types: ['Files'] } }), true);
+			assert.equal(isFileDrag({ dataTransfer: { types: ['text/plain'] } }), false);
+			const fakeFile = { name: 'doc.txt', size: 12 };
+			const extracted = extractDroppedFiles({
+				items: [
+					{ kind: 'file', webkitGetAsEntry: () => ({ isDirectory: true }), getAsFile: () => null },
+					{ kind: 'file', webkitGetAsEntry: () => ({ isDirectory: false }), getAsFile: () => fakeFile }
+				]
+			});
+			assert.equal(extracted.skippedDirectories, 1);
+			assert.equal(extracted.files.length, 1);
+			assert.equal(extracted.files[0], fakeFile);
+
+			// ChatStore canonical msg_id dedup, edit, and delete tombstone
+			const chat = new ChatStore();
+			chat.appendChatMessage({
+				id: 'canon-1',
+				type: 'text',
+				author: 'peer-a',
+				shortAuthor: 'peer-a',
+				text: 'hello',
+				ts: 1000,
+				mine: true,
+				scopeID: 'main'
+			});
+			// Duplicate canonical id ignored
+			chat.appendChatMessage({
+				id: 'canon-1',
+				type: 'text',
+				author: 'peer-a',
+				shortAuthor: 'peer-a',
+				text: 'hello',
+				ts: 1000,
+				mine: true,
+				scopeID: 'main'
+			});
+			assert.equal(chat.messages.get('main').length, 1);
+			assert.equal(chat.applyMessageEdit('main', 'canon-1', 'hello edited', 2000), true);
+			const edited = chat.messages.get('main')[0];
+			assert.equal(edited.text, 'hello edited');
+			assert.equal(edited.edited, true);
+			assert.equal(edited.editedAt, 2000);
+
+			assert.equal(chat.applyMessageDelete('main', 'canon-1'), true);
+			const deleted = chat.messages.get('main')[0];
+			assert.equal(deleted.deleted, true);
+			assert.equal(deleted.text, '');
+			assert.equal(deleted.edited, false);
+			// Cannot edit a deleted message
+			assert.equal(chat.applyMessageEdit('main', 'canon-1', 'resurrect', 3000), false);
+
+			console.log('  ✓ Scroll controller, drag-drop filtering & ChatStore edit/delete verified');
 		}
 
 		console.log('\n>>> ALL UTILS AND PLATFORM TESTS PASSED! <<<\n');

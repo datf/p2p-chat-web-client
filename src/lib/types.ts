@@ -20,6 +20,10 @@ export interface ChatMessage {
 	ts: number;
 	mine: boolean;
 	scopeID: string;
+	isSystem?: boolean;
+	edited?: boolean;
+	editedAt?: number;
+	deleted?: boolean;
 }
 
 export interface AttachmentItem {

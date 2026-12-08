@@ -2,6 +2,8 @@ export * from './types';
 export * from './version';
 export * from './cotilla.svelte';
 export * from './utils/format';
+export * from './utils/scroll';
+export * from './utils/dropFiles';
 export * from './platform/storage';
 export * from './platform/clipboard';
 export * from './platform/audioAnalyser';

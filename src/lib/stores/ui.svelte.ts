@@ -30,6 +30,27 @@ export interface PeerContextMenuTarget {
 	y: number;
 }
 
+export interface MessageContextMenuTarget {
+	msgId: string;
+	scopeID: string;
+	text: string;
+	mine: boolean;
+	canMutate: boolean;
+	x: number;
+	y: number;
+}
+
+export interface DeleteMessageTarget {
+	msgId: string;
+	scopeID: string;
+}
+
+export interface EditingMessageTarget {
+	msgId: string;
+	scopeID: string;
+	text: string;
+}
+
 /** Manages modal dialogs, stage vs split call layout mode, mobile sidebar drawer, and fullscreen. */
 class UIStore {
 	settingsOpen = $state(false);
@@ -43,7 +64,36 @@ class UIStore {
 	mobileSidebarOpen = $state(false);
 	isFullscreen = $state(false);
 	peerContextMenu = $state<PeerContextMenuTarget | null>(null);
+	messageContextMenu = $state<MessageContextMenuTarget | null>(null);
+	deleteMessageTarget = $state<DeleteMessageTarget | null>(null);
+	editingMessage = $state<EditingMessageTarget | null>(null);
 	tileFitModes = new SvelteMap<string, VideoFitMode>();
+
+	openMessageContextMenu(target: MessageContextMenuTarget) {
+		this.peerContextMenu = null;
+		this.messageContextMenu = target;
+	}
+
+	closeMessageContextMenu() {
+		this.messageContextMenu = null;
+	}
+
+	openDeleteMessageDialog(target: DeleteMessageTarget) {
+		this.deleteMessageTarget = target;
+	}
+
+	closeDeleteMessageDialog() {
+		this.deleteMessageTarget = null;
+	}
+
+	startEditingMessage(target: EditingMessageTarget) {
+		this.messageContextMenu = null;
+		this.editingMessage = target;
+	}
+
+	clearEditingMessage() {
+		this.editingMessage = null;
+	}
 
 	getTileFitMode(viewId: string): VideoFitMode {
 		return this.tileFitModes.get(viewId) ?? 'contain';
@@ -150,6 +200,9 @@ class UIStore {
 		this.pinnedViewId = null;
 		this.mobileSidebarOpen = false;
 		this.peerContextMenu = null;
+		this.messageContextMenu = null;
+		this.deleteMessageTarget = null;
+		this.editingMessage = null;
 		this.tileFitModes.clear();
 		this.exitFullscreen();
 	}

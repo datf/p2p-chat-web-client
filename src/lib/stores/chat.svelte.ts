@@ -86,6 +86,10 @@ export class ChatStore {
 	}
 
 	appendChatMessage(msg: ChatMessage) {
+		if (msg.id && !msg.isSystem) {
+			if (this.seenMessageKeys.has(msg.id)) return;
+			this.seenMessageKeys.add(msg.id);
+		}
 		const targetSession = msg.scopeID || 'main';
 		if (!this.messages.has(targetSession)) {
 			this.messages.set(targetSession, []);
@@ -101,6 +105,38 @@ export class ChatStore {
 		}
 	}
 
+	applyMessageEdit(scopeID: string, targetMsgID: string, newText: string, editedAt: number): boolean {
+		const targetSession = scopeID || 'main';
+		const list = this.messages.get(targetSession);
+		if (!list) return false;
+		const idx = list.findIndex((m) => m.type === 'text' && m.id === targetMsgID && !m.deleted);
+		if (idx === -1) return false;
+		const current = list[idx] as ChatMessage;
+		const updated = [...list];
+		updated[idx] = { ...current, text: newText, edited: true, editedAt };
+		this.messages.set(targetSession, updated);
+		return true;
+	}
+
+	applyMessageDelete(scopeID: string, targetMsgID: string): boolean {
+		const targetSession = scopeID || 'main';
+		const list = this.messages.get(targetSession);
+		if (!list) return false;
+		const idx = list.findIndex((m) => m.type === 'text' && m.id === targetMsgID);
+		if (idx === -1) return false;
+		const current = list[idx] as ChatMessage;
+		const updated = [...list];
+		updated[idx] = {
+			...current,
+			text: '',
+			edited: false,
+			editedAt: undefined,
+			deleted: true
+		};
+		this.messages.set(targetSession, updated);
+		return true;
+	}
+
 	appendSystemMessage(scopeID: string, text: string) {
 		this.appendChatMessage({
 			id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -110,7 +146,8 @@ export class ChatStore {
 			text,
 			ts: Date.now(),
 			mine: false,
-			scopeID
+			scopeID,
+			isSystem: true
 		});
 	}
 

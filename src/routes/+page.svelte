@@ -14,6 +14,7 @@
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
 	import PeerInfoModal from '#lib/components/ui/PeerInfoModal.svelte';
 	import PeerContextMenu from '#lib/components/ui/PeerContextMenu.svelte';
+	import MessageContextMenu from '#lib/components/ui/MessageContextMenu.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 
@@ -26,6 +27,11 @@
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
+			if (ui.messageContextMenu) {
+				e.preventDefault();
+				ui.closeMessageContextMenu();
+				return;
+			}
 			if (ui.peerContextMenu) {
 				e.preventDefault();
 				ui.closePeerContextMenu();
@@ -37,9 +43,25 @@
 			}
 		}
 	}
+
+	function handleWindowDragOver(e: DragEvent) {
+		if (cotilla.inRoom) {
+			e.preventDefault();
+		}
+	}
+
+	function handleWindowDrop(e: DragEvent) {
+		if (cotilla.inRoom) {
+			e.preventDefault();
+		}
+	}
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<svelte:window
+	onkeydown={handleKeydown}
+	ondragover={handleWindowDragOver}
+	ondrop={handleWindowDrop}
+/>
 
 <svelte:head>
 	<title>{cotilla.inRoom ? `Resonate — #${cotilla.roomID ? cotilla.roomID.slice(0, 8) : 'Room'}` : 'Resonate — Ephemeral E2EE Burner Rooms'}</title>
@@ -62,11 +84,11 @@
 
 				<main class="flex-1 min-w-0 flex overflow-hidden relative bg-surface">
 					{#if cotilla.callJoined && ui.showCallStage}
-						<div class="w-full h-full">
+						<div class="w-full h-full min-h-0 min-w-0 overflow-hidden">
 							<MediaStage />
 						</div>
 					{:else}
-						<div class="w-full h-full">
+						<div class="w-full h-full min-h-0 min-w-0 overflow-hidden">
 							<ChatFeed />
 						</div>
 					{/if}
@@ -136,8 +158,26 @@
 		{/snippet}
 	</Modal>
 
-	<!-- Global Floating Peer Context Menu -->
+	<!-- Delete Message Confirmation Dialog -->
+	<ConfirmDialog
+		open={!!ui.deleteMessageTarget}
+		title="Delete Message?"
+		icon="delete"
+		message="Delete this message for everyone in the conversation?"
+		confirmLabel="Delete"
+		confirmVariant="danger"
+		onconfirm={() => {
+			if (ui.deleteMessageTarget) {
+				cotilla.deleteMessage(ui.deleteMessageTarget.scopeID, ui.deleteMessageTarget.msgId);
+				ui.closeDeleteMessageDialog();
+			}
+		}}
+		oncancel={() => ui.closeDeleteMessageDialog()}
+	/>
+
+	<!-- Global Floating Peer & Message Context Menus -->
 	<PeerContextMenu />
+	<MessageContextMenu />
 
 	<!-- Global Toast Notifications Stack -->
 	<ToastStack />
