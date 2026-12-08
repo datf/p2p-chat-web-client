@@ -26,15 +26,16 @@
 		"@sveltejs/kit": "^3.5.0",
 		"@sveltejs/vite-plugin-svelte": "^7.3.3",
 		"@tailwindcss/vite": "^4.3.0",
+		"@types/node": "^26.6.11",
 		"html-minifier-terser": "^7.2.0",
 		"svelte": "^5.60.2",
 		"svelte-check": "^4.7.9",
 		"tailwindcss": "^4.3.0",
-		"typescript": "^7.0.2",
+		"typescript": "^6.0.0",
 		"vite": "^8.4.1",
 		"vite-plugin-singlefile": "^2.3.4"
 	},
 	"dependencies": {
-		"@datf/cotilla-wasm": "^0.0.8"
+		"@datf/cotilla-wasm": "^0.0.9"
 	}
 }
