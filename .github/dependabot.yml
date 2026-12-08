@@ -9,5 +9,17 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
+    groups:
+      production-minor-patch:
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
+      production-major:
+        dependency-type: "production"
+        update-types:
+          - "major"
+      development-dependencies:
+        dependency-type: "development"
     assignees:
       - "datf"
