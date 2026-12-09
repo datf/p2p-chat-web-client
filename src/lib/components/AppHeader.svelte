@@ -1,6 +1,17 @@
 <script lang="ts">
 	import { cotilla, short, ui } from '#lib';
 	import CopyInviteButton from './ui/CopyInviteButton.svelte';
+	import GroupEditModal from './GroupEditModal.svelte';
+
+	let editGroupOpen = $state(false);
+	const myAvatarUrl = $derived(
+		cotilla.account.getAvatarUrl(cotilla.account.activeAccount?.profile?.avatar_hash)
+	);
+	const myLabel = $derived(
+		cotilla.account.localDisplayName ||
+			cotilla.account.activeAccount?.profile?.display_name ||
+			short(cotilla.me?.address)
+	);
 </script>
 
 <header class="{ui.isFullscreen ? 'hidden' : 'hidden md:flex'} h-14 px-4 bg-surface-container-low border-b border-white/5 items-center justify-between z-30 select-none shrink-0">
@@ -20,13 +31,27 @@
 
 		<div class="h-4 w-px bg-surface-variant hidden sm:block mx-1"></div>
 
-		<!-- Room ID & Copy Link Chip -->
+		<!-- Room Name/ID, Description & Copy Link Chip -->
 		{#if cotilla.roomID}
 			<div class="flex items-center gap-1.5">
-				<div class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container text-on-surface font-code text-xs border border-white/5">
+				<div
+					class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container text-on-surface font-code text-xs border border-white/5 max-w-60 truncate"
+					title={cotilla.activeRoomDescription || cotilla.roomID}
+				>
 					<span class="text-primary font-bold">#</span>
-					<span>{short(cotilla.roomID)}</span>
+					<span class="truncate">{cotilla.activeRoomName || short(cotilla.roomID)}</span>
 				</div>
+				{#if cotilla.isGroupCreator}
+					<button
+						type="button"
+						class="w-7 h-7 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors cursor-pointer"
+						onclick={() => (editGroupOpen = true)}
+						title="Edit Room Name & Description"
+						aria-label="Edit room details"
+					>
+						<span class="material-symbols-outlined text-[15px]">edit</span>
+					</button>
+				{/if}
 
 				<div class="hidden md:flex">
 					<CopyInviteButton variant="secondary" size="sm" label="Invite" />
@@ -89,14 +114,22 @@
 			type="button"
 			class="flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full bg-surface-container-high text-on-surface cursor-pointer hover:bg-surface-bright transition-colors"
 			onclick={() => ui.openSettings()}
-			title={`Your Public Key: ${cotilla.me?.address || 'Anonymous'}`}
+			title={cotilla.account.isClaimed
+				? `Claimed Account: ${cotilla.account.activeFingerprint}`
+				: `Ephemeral Session: ${cotilla.me?.address || 'Anonymous'}`}
 		>
-			<div class="w-6 h-6 rounded-full bg-primary flex items-center justify-center text-on-primary">
-				<span class="material-symbols-outlined text-[15px]">person</span>
-			</div>
+			{#if myAvatarUrl}
+				<img src={myAvatarUrl} alt="My Avatar" class="w-6 h-6 rounded-full object-cover" />
+			{:else}
+				<div class="w-6 h-6 rounded-full bg-primary flex items-center justify-center text-on-primary">
+					<span class="material-symbols-outlined text-[15px]">{cotilla.account.isClaimed ? 'verified_user' : 'person'}</span>
+				</div>
+			{/if}
 			<span class="font-code text-xs text-on-surface hidden md:inline">
-				{short(cotilla.me?.address)}
+				{myLabel}
 			</span>
 		</button>
 	</div>
 </header>
+
+<GroupEditModal bind:open={editGroupOpen} />

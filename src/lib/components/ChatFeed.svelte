@@ -377,14 +377,14 @@
 						{activeSession.isDM ? '@' : '#'}
 					</span>
 					<span class="font-headline text-base font-semibold tracking-tight truncate">
-						{activeSession.name}
+						{activeSession.isDM ? activeSession.name : cotilla.activeRoomProps?.name || activeSession.name}
 					</span>
 				</div>
 				<div class="h-4 w-px bg-surface-variant hidden md:block"></div>
 				<span class="font-body text-xs text-on-surface-variant truncate max-w-xs hidden sm:inline">
 					{activeSession.isDM
 						? 'Zero-knowledge 1:1 direct channel with forward secrecy'
-						: 'Ephemeral WebRTC burner room • No persistence'}
+						: cotilla.activeRoomDescription || 'Ephemeral WebRTC burner room • No persistence'}
 				</span>
 			</div>
 
@@ -441,11 +441,21 @@
 		</div>
 
 		{#each messageList as item (item.id)}
+			{@const authorProf = item.mine ? cotilla.account.activeAccount?.profile : cotilla.account.getProfile(item.author)}
+			{@const authorAvatar = authorProf?.avatar_hash ? cotilla.account.getAvatarUrl(authorProf.avatar_hash) : undefined}
+			{@const authorName = item.mine ? (cotilla.account.localDisplayName || 'You') : (authorProf?.display_name || item.shortAuthor)}
+			{@const authorClaimed = item.mine ? cotilla.account.isClaimed : Boolean(authorProf?.master_pub)}
 			<div class="group flex flex-col items-start gap-1 max-w-full shrink-0">
 				<div class="flex items-center gap-2 px-1 text-xs text-on-surface-variant">
+					{#if authorAvatar}
+						<img src={authorAvatar} alt={authorName} class="w-4 h-4 rounded-full object-cover" />
+					{/if}
 					<span class="font-headline font-semibold {item.mine ? 'text-primary' : 'text-on-surface'}">
-						{item.mine ? 'You' : item.shortAuthor}
+						{authorName}
 					</span>
+					{#if authorClaimed}
+						<span class="px-1.5 py-0.2 rounded-full text-[9px] font-code bg-emerald-500/15 text-emerald-300">Claimed</span>
+					{/if}
 					{#if item.type === 'attachment'}
 						<span class="px-2 py-0.5 rounded-full text-[10px] font-code {item.isOffer ? 'bg-surface-container-highest text-secondary' : 'bg-primary/10 text-primary border border-primary/20'}">
 							{item.isOffer ? 'Available' : 'SHA-256 Verified'}

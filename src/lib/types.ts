@@ -9,6 +9,34 @@ export interface PeerInfo {
 	hasVideo: boolean;
 	invitedBy?: string;
 	latencyMs?: number;
+	masterPub?: string;
+	fingerprint?: string;
+	isClaimed?: boolean;
+	displayName?: string;
+	status?: string;
+	avatarHash?: string;
+	deviceCount?: number;
+	sessions?: string[];
+}
+
+export interface UnifiedPeer {
+	id: string; // masterPub || sessionPub
+	isClaimed: boolean;
+	masterPub?: string;
+	fingerprint?: string;
+	displayName: string;
+	shortAddress: string;
+	status?: string;
+	avatarHash?: string;
+	avatarUrl?: string;
+	sessions: string[];
+	deviceCount: number;
+	isDirect: boolean;
+	isSpeaking: boolean;
+	hasAudio: boolean;
+	hasVideo: boolean;
+	invitedBy?: string;
+	latencyMs?: number;
 }
 
 export interface ChatMessage {

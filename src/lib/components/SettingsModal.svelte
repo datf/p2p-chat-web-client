@@ -21,8 +21,9 @@
 	} from '#lib';
 	import Modal from './ui/Modal.svelte';
 	import Icon from './ui/Icon.svelte';
+	import AccountSettingsTab from './AccountSettingsTab.svelte';
 
-	type SettingsTab = 'audio' | 'video' | 'security';
+	type SettingsTab = 'accounts' | 'audio' | 'video' | 'security';
 	let activeTab = $state<SettingsTab>('audio');
 
 	interface AcousticOption<T extends string> {
@@ -302,6 +303,17 @@
 				<nav class="flex flex-row md:flex-col gap-1.5 overflow-x-auto pb-1 md:pb-0">
 					<button
 						type="button"
+						class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-sm font-headline transition-colors cursor-pointer shrink-0 {activeTab === 'accounts'
+							? 'bg-surface-container-high text-primary font-semibold shadow-sm'
+							: 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'}"
+						onclick={() => (activeTab = 'accounts')}
+					>
+						<Icon name="person" class="text-[18px]" />
+						<span>Accounts</span>
+					</button>
+
+					<button
+						type="button"
 						class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-sm font-headline transition-colors cursor-pointer shrink-0 {activeTab === 'audio'
 							? 'bg-surface-container-high text-primary font-semibold shadow-sm'
 							: 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'}"
@@ -344,11 +356,13 @@
 		<div class="flex-1 flex flex-col min-h-0 bg-surface-container-lowest">
 			<div class="p-4 px-6 border-b border-white/5 flex items-center justify-between">
 				<h2 class="font-headline text-lg font-bold text-on-surface">
-					{activeTab === 'audio'
-						? 'Voice & Audio Preferences'
-						: activeTab === 'video'
-							? 'Camera & Video Preferences'
-							: 'Zero-Knowledge Security & Identity'}
+					{activeTab === 'accounts'
+						? 'Accounts, Profile & Multi-Device Sync'
+						: activeTab === 'audio'
+							? 'Voice & Audio Preferences'
+							: activeTab === 'video'
+								? 'Camera & Video Preferences'
+								: 'Zero-Knowledge Security & Identity'}
 				</h2>
 				<button
 					type="button"
@@ -361,7 +375,9 @@
 			</div>
 
 			<div class="p-6 overflow-y-auto flex-1 flex flex-col gap-6">
-				{#if activeTab === 'audio'}
+				{#if activeTab === 'accounts'}
+					<AccountSettingsTab />
+				{:else if activeTab === 'audio'}
 					<div class="flex flex-col gap-2">
 						<label for="mic-select" class="font-headline text-xs font-semibold text-outline uppercase tracking-wider">
 							Input Device (Microphone)

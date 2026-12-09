@@ -13,7 +13,7 @@
 	},
 	"scripts": {
 		"dev": "vite dev",
-		"test": "node test_call_views.mjs && node test_format_and_platform.mjs && node test_store.mjs && node test_live_server.mjs",
+		"test": "node test_call_views.mjs && node test_format_and_platform.mjs && node test_qr_and_avatar.mjs && node test_vault_and_account.mjs && node test_store.mjs && node test_live_server.mjs",
 		"build": "vite build",
 		"build:singlefile": "vite build --config vite.singlefile.config.ts",
 		"preview": "vite preview",

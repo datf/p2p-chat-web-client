@@ -4,6 +4,7 @@ import type {
 	NoiseSuppressionMode,
 	PeerInfo,
 	ScreenResolutionPreset,
+	UnifiedPeer,
 	WebcamResolutionPreset
 } from './types';
 import { formatError, normalizeAttachmentMeta, parseInviteInput, short } from './utils/format';
@@ -15,6 +16,7 @@ import {
 	saveSignalingUrl,
 	type IceServerPrefs
 } from './platform/storage';
+import type { StoredAccount, VaultLockMode } from './platform/vault';
 import { copyTextToClipboard } from './platform/clipboard';
 import { type DeviceList } from './platform/mediaDevices';
 import { notifications } from './stores/notifications.svelte';
@@ -23,18 +25,20 @@ import { RoomStore } from './stores/room.svelte';
 import { ChatStore } from './stores/chat.svelte';
 import { CallStore, type CallTarget } from './stores/calls.svelte';
 import { DeviceStore } from './stores/devices.svelte';
+import { AccountStore } from './stores/account.svelte';
 
 export { short };
 
 /**
  * Coordinates the CotillaClient bridge, lifecycle, and focused reactive domain stores
- * (`room`, `chat`, `calls`, `devices`) for the Svelte UI.
+ * (`room`, `chat`, `calls`, `devices`, `account`) for the Svelte UI.
  */
 export class CotillaStore {
 	readonly room = new RoomStore();
 	readonly chat = new ChatStore();
 	readonly calls = new CallStore();
 	readonly devices = new DeviceStore();
+	readonly account = new AccountStore();
 
 	initialized = $state(false);
 	wasmLoading = $state(false);
@@ -614,13 +618,29 @@ export class CotillaStore {
 
 	// ---- Room Actions ----
 
-	async createRoom(ttlMs = 15 * 60 * 1000): Promise<any> {
+	async createRoom(ttlMs = 15 * 60 * 1000, name = '', description = ''): Promise<any> {
 		if (!this.client) await this.init();
 		if (!this.client) throw new Error('CotillaClient failed to load.');
 		const created = await this.client.createRoom(ttlMs);
 		if (created?.hash && this.room.roomID && this.room.roomKey) {
 			this.room.setCurrentRoomHash(created.hash);
 			this.room.addRecentRoom(this.room.roomID, this.room.roomKey, created.hash);
+			if (name.trim() || description.trim()) {
+				try {
+					const gpRes = this.wasm?.createRoomWithProps?.(
+						this.room.roomID,
+						this.room.roomKey,
+						'text',
+						name.trim(),
+						description.trim()
+					);
+					if (gpRes) {
+						const gp = JSON.parse(gpRes);
+						if (!gp?.error) this.account.groupPropsByRoom.set(this.room.roomID, gp);
+					}
+				} catch {}
+			}
+			this.saveActiveRoomToAccount();
 		}
 		return created;
 	}
@@ -634,13 +654,62 @@ export class CotillaStore {
 		if (this.room.roomID && this.room.roomKey) {
 			this.room.setCurrentRoomHash(finalHash);
 			this.room.addRecentRoom(this.room.roomID, this.room.roomKey, finalHash);
+			this.saveActiveRoomToAccount();
 		}
 		return joined;
 	}
 
-	leaveRoom() {
+	leaveRoom(forgetSaved = false) {
+		const leavingID = this.room.roomID;
 		if (this.client) {
 			this.client.leaveRoom();
+		}
+		if (forgetSaved && leavingID && this.account.isClaimed) {
+			void this.forgetSavedRoom(leavingID);
+		}
+	}
+
+	private saveActiveRoomToAccount() {
+		if (!this.account.isClaimed || !this.room.roomID || !this.room.roomKey) return;
+		const gp = this.account.getGroupProps(this.room.roomID);
+		const rec = {
+			room_id: this.room.roomID,
+			bootstrap_key: this.room.roomKey,
+			joined_at: Date.now(),
+			...(gp ? { group_props: gp } : {})
+		};
+		try {
+			this.wasm?.saveSyncedRoom?.(JSON.stringify(rec));
+		} catch {}
+	}
+
+	connectOverlay() {
+		try {
+			this.client?.connectSignaling?.();
+		} catch {}
+	}
+
+	autoRejoinSavedRooms() {
+		const rooms = this.account.savedRooms;
+		if (!rooms.length || !this.wasm?.joinChannel) return;
+		for (const r of rooms) {
+			if (!r.room_id || !r.bootstrap_key) continue;
+			if (r.room_id === this.room.roomID) {
+				this.account.savedRoomStatuses.set(r.room_id, 'online');
+				continue;
+			}
+			this.account.savedRoomStatuses.set(r.room_id, 'connecting');
+			try {
+				this.wasm.joinChannel(r.room_id, r.bootstrap_key);
+			} catch {}
+			setTimeout(() => {
+				try {
+					const members = JSON.parse(this.wasm?.channelMembers?.(r.room_id) || '[]');
+					this.account.savedRoomStatuses.set(r.room_id, Array.isArray(members) && members.length > 0 ? 'online' : 'offline');
+				} catch {
+					this.account.savedRoomStatuses.set(r.room_id, 'offline');
+				}
+			}, 4000);
 		}
 	}
 
@@ -1067,6 +1136,303 @@ export class CotillaStore {
 	// Exposed for PeerInfo backward access cleanly
 	peerList(): PeerInfo[] {
 		return Array.from(this.room.peers.values());
+	}
+
+	// ---- Master Keys, Accounts, Properties & Unified Multi-Device Roster ----
+
+	private get wasm(): any {
+		return this.client?._wasm?.() || (globalThis as any).cotilla || null;
+	}
+
+	get activeRoomProps() {
+		return this.account.getGroupProps(this.room.roomID);
+	}
+
+	get activeRoomName(): string {
+		return this.activeRoomProps?.name || (this.room.roomID ? `Room #${short(this.room.roomID)}` : '');
+	}
+
+	get activeRoomDescription(): string {
+		return this.activeRoomProps?.description || '';
+	}
+
+	get isGroupCreator(): boolean {
+		const gp = this.activeRoomProps;
+		if (!gp) return this.room.isCreator;
+		if (gp.creator_master_pub) {
+			return this.account.activeAccount?.master_pub === gp.creator_master_pub;
+		}
+		const mySess = this.room.roomID ? this.wasm?.channelSessionAddress?.(this.room.roomID) : '';
+		return !!gp.creator_session_pub && (gp.creator_session_pub === mySess || gp.creator_session_pub === this.room.me?.address);
+	}
+
+	unifiedPeers(): UnifiedPeer[] {
+		const rawPeers = this.peerList();
+		const roomID = this.room.roomID;
+		const memberMeta = new Map<string, { master_pub?: string; fingerprint?: string; is_claimed?: boolean }>();
+		if (roomID && this.wasm?.channelMembers) {
+			try {
+				const arr = JSON.parse(this.wasm.channelMembers(roomID)) as Array<{
+					session_pub: string;
+					master_pub?: string;
+					fingerprint?: string;
+					is_claimed?: boolean;
+				}>;
+				for (const m of arr || []) {
+					memberMeta.set(m.session_pub, m);
+				}
+			} catch {}
+		}
+
+		const grouped = new Map<string, UnifiedPeer>();
+		for (const p of rawPeers) {
+			const meta = memberMeta.get(p.address);
+			const masterPub = meta?.master_pub || p.masterPub || '';
+			const canonicalId = masterPub || p.address;
+			const prof = this.account.getProfile(canonicalId) || this.account.getProfile(p.address);
+			const existing = grouped.get(canonicalId);
+			if (!existing) {
+				grouped.set(canonicalId, {
+					id: canonicalId,
+					isClaimed: Boolean(masterPub || meta?.is_claimed),
+					masterPub: masterPub || undefined,
+					fingerprint: meta?.fingerprint || (masterPub ? this.wasm?.masterFingerprint?.(masterPub) : undefined),
+					displayName: prof?.display_name || p.displayName || short(canonicalId),
+					shortAddress: short(canonicalId),
+					status: masterPub ? prof?.status : undefined,
+					avatarHash: masterPub ? prof?.avatar_hash : undefined,
+					avatarUrl: masterPub ? this.account.getAvatarUrl(prof?.avatar_hash) : undefined,
+					sessions: [p.address],
+					deviceCount: 1,
+					isDirect: p.isDirect,
+					isSpeaking: p.isSpeaking,
+					hasAudio: p.hasAudio,
+					hasVideo: p.hasVideo,
+					invitedBy: p.invitedBy,
+					latencyMs: p.latencyMs
+				});
+			} else {
+				if (!existing.sessions.includes(p.address)) {
+					existing.sessions.push(p.address);
+					existing.deviceCount = existing.sessions.length;
+				}
+				existing.isDirect = existing.isDirect || p.isDirect;
+				existing.isSpeaking = existing.isSpeaking || p.isSpeaking;
+				existing.hasAudio = existing.hasAudio || p.hasAudio;
+				existing.hasVideo = existing.hasVideo || p.hasVideo;
+			}
+		}
+		return Array.from(grouped.values());
+	}
+
+	async initAccountVault() {
+		this.account.bindWasmCallbacks();
+		this.account.setOnPairingComplete(() => {
+			this.autoRejoinSavedRooms();
+			notifications.notifySuccess('Device paired and synced!');
+		});
+		const acct = await this.account.initVault();
+		if (acct && this.wasm?.loadAccount) {
+			this.wasm.loadAccount(JSON.stringify(acct));
+			this.account.syncStatus = 'connecting';
+			this.connectOverlay();
+			this.autoRejoinSavedRooms();
+		}
+	}
+
+	async unlockAccountVault(passphrase?: string) {
+		this.account.bindWasmCallbacks();
+		const acct = await this.account.unlockVault(passphrase);
+		if (acct && this.wasm?.loadAccount) {
+			this.wasm.loadAccount(JSON.stringify(acct));
+			this.account.syncStatus = 'connecting';
+			this.connectOverlay();
+			this.autoRejoinSavedRooms();
+		}
+	}
+
+	async switchAccount(masterPubOrEphemeral: string) {
+		if (this.calls.callJoined) {
+			this.leaveVoiceCall();
+		}
+		if (this.room.inRoom) {
+			this.leaveRoom(false);
+		}
+		this.client?.disconnectSignaling?.();
+		this.wasm?.unloadAccount?.();
+		this.wasm?.shutdown?.();
+		this.room.resetForLeave();
+		this.chat.resetForLeave();
+		this.account.resetOnSwitch();
+		const target = await this.account.setActiveAccountId(masterPubOrEphemeral);
+		// Re-initialize fresh random overlay identity
+		if (this.wasm?.init) {
+			try {
+				const initRes = JSON.parse(this.wasm.init());
+				if (initRes?.address && this.room.me) {
+					this.room.me = { ...this.room.me, address: initRes.address };
+				}
+			} catch {}
+		}
+		this.account.rebindWasmCallbacks();
+		if (target && this.wasm?.loadAccount) {
+			const res = JSON.parse(this.wasm.loadAccount(JSON.stringify(target)));
+			if (res?.error) throw new Error(res.error);
+			this.account.syncStatus = 'connecting';
+			this.connectOverlay();
+			this.autoRejoinSavedRooms();
+			notifications.notifySuccess(`Switched to ${target.profile?.display_name || target.device_label}`);
+		} else {
+			notifications.notifyInfo('Switched to Ephemeral Session');
+		}
+	}
+
+	async removeLocalAccount(masterPub: string) {
+		const wasActive = this.account.activeAccount?.master_pub === masterPub;
+		await this.account.removeAccount(masterPub);
+		if (wasActive) {
+			await this.switchAccount('');
+		}
+		notifications.notifyInfo('Local account removed from this device.');
+	}
+
+	async claimCurrentSession(deviceLabel: string, displayName: string): Promise<{ mnemonic: string; account: StoredAccount }> {
+		this.account.bindWasmCallbacks();
+		if (!this.wasm?.claimCurrentSession) throw new Error('WASM account API unavailable');
+		const res = JSON.parse(this.wasm.claimCurrentSession(deviceLabel || 'Web Browser', displayName || ''));
+		if (res?.error) throw new Error(res.error);
+		const acct = JSON.parse(res.accountJson) as StoredAccount;
+		await this.account.upsertStoredAccount(acct, true);
+		this.account.syncStatus = 'synced';
+		return { mnemonic: res.mnemonic, account: acct };
+	}
+
+	async generateNewAccount(deviceLabel: string): Promise<{ mnemonic: string; account: StoredAccount }> {
+		if (!this.wasm?.generateMasterAccount) throw new Error('WASM account API unavailable');
+		const res = JSON.parse(this.wasm.generateMasterAccount(deviceLabel || 'Web Browser'));
+		if (res?.error) throw new Error(res.error);
+		const acct = JSON.parse(res.accountJson) as StoredAccount;
+		await this.account.upsertStoredAccount(acct, true);
+		await this.switchAccount(acct.master_pub);
+		return { mnemonic: res.mnemonic, account: acct };
+	}
+
+	async restoreAccountFromMnemonic(mnemonic: string, deviceLabel: string): Promise<StoredAccount> {
+		if (!this.wasm?.restoreMasterAccount) throw new Error('WASM account API unavailable');
+		const res = JSON.parse(this.wasm.restoreMasterAccount(mnemonic, deviceLabel || 'Web Browser'));
+		if (res?.error) throw new Error(res.error);
+		const acct = JSON.parse(res.accountJson) as StoredAccount;
+		await this.account.upsertStoredAccount(acct, true);
+		await this.switchAccount(acct.master_pub);
+		return acct;
+	}
+
+	exportAccountBackup(passphrase: string): Uint8Array {
+		if (!this.account.activeAccount) throw new Error('No active claimed account');
+		if (!this.wasm?.exportAccountBackup) throw new Error('WASM backup API unavailable');
+		const out = this.wasm.exportAccountBackup(JSON.stringify(this.account.activeAccount), passphrase);
+		if (typeof out === 'string') {
+			const parsed = JSON.parse(out);
+			if (parsed?.error) throw new Error(parsed.error);
+		}
+		return out as Uint8Array;
+	}
+
+	async importAccountBackup(blob: Uint8Array, passphrase: string): Promise<StoredAccount> {
+		if (!this.wasm?.importAccountBackup) throw new Error('WASM backup API unavailable');
+		const res = JSON.parse(this.wasm.importAccountBackup(blob, passphrase));
+		if (res?.error) throw new Error(res.error);
+		const acct = JSON.parse(res.accountJson) as StoredAccount;
+		await this.account.upsertStoredAccount(acct, true);
+		await this.switchAccount(acct.master_pub);
+		return acct;
+	}
+
+	createPairingInvite(): { uri: string; qrPayload: string; expiresAt: number; token: string } {
+		if (!this.wasm?.createPairingInvite) throw new Error('WASM pairing API unavailable');
+		const res = JSON.parse(this.wasm.createPairingInvite());
+		if (res?.error) throw new Error(res.error);
+		return res;
+	}
+
+	joinWithPairingInvite(uriOrPayload: string, deviceLabel: string): { sasCode: string; masterPub: string; expiresAt: number } {
+		this.account.bindWasmCallbacks();
+		this.connectOverlay();
+		if (!this.wasm?.joinWithPairingInvite) throw new Error('WASM pairing API unavailable');
+		const res = JSON.parse(this.wasm.joinWithPairingInvite(uriOrPayload, deviceLabel || 'Web Browser'));
+		if (res?.error) throw new Error(res.error);
+		return res;
+	}
+
+	approvePairingRequest(token: string) {
+		if (!this.wasm?.approvePairingRequest) throw new Error('WASM pairing API unavailable');
+		const res = JSON.parse(this.wasm.approvePairingRequest(token));
+		if (res?.error) throw new Error(res.error);
+		this.account.pendingPairingRequest = null;
+		notifications.notifySuccess('New device approved and paired.');
+	}
+
+	rejectPairingRequest(token: string) {
+		this.wasm?.rejectPairingRequest?.(token);
+		this.account.pendingPairingRequest = null;
+		notifications.notifyInfo('Pairing request rejected.');
+	}
+
+	revokeDevice(deviceSignPub: string, reason = 'revoked by user') {
+		if (!this.wasm?.revokeDevice) throw new Error('WASM device API unavailable');
+		const res = JSON.parse(this.wasm.revokeDevice(deviceSignPub, reason));
+		if (res?.error) throw new Error(res.error);
+		notifications.notifySuccess('Device revoked and sync group rotated.');
+	}
+
+	async updateUserProfile(displayName: string, status: string) {
+		if (!this.wasm?.setUserProfile) throw new Error('WASM profile API unavailable');
+		const res = JSON.parse(this.wasm.setUserProfile(displayName, status));
+		if (res?.error) throw new Error(res.error);
+		this.account.localDisplayName = displayName;
+		this.account.localStatus = this.account.isClaimed ? status : '';
+		if (this.account.activeAccount) {
+			this.account.activeAccount.profile = res;
+			await this.account.upsertStoredAccount(this.account.activeAccount, true);
+		}
+		notifications.notifySuccess('Profile updated.');
+	}
+
+	async updateUserAvatar(mime: string, bytes: Uint8Array | null) {
+		if (!this.wasm?.setUserAvatar) throw new Error('WASM avatar API unavailable');
+		const res = JSON.parse(this.wasm.setUserAvatar(mime, bytes));
+		if (res?.error) throw new Error(res.error);
+		if (res.avatar_hash && bytes && bytes.byteLength > 0) {
+			this.account.installAvatarObjectUrl(res.avatar_hash, mime, bytes);
+		}
+		if (this.account.activeAccount) {
+			this.account.activeAccount.profile = res;
+			await this.account.upsertStoredAccount(this.account.activeAccount, true);
+		}
+		notifications.notifySuccess(bytes ? 'Avatar updated.' : 'Avatar removed.');
+	}
+
+	updateGroupProperties(name: string, description: string) {
+		const roomID = this.room.roomID;
+		if (!roomID || !this.wasm?.updateGroupProperties) throw new Error('Not in a room');
+		const res = JSON.parse(this.wasm.updateGroupProperties(roomID, name, description));
+		if (res?.error) throw new Error(res.error);
+		this.account.groupPropsByRoom.set(roomID, res);
+		notifications.notifySuccess('Room details updated.');
+	}
+
+	async forgetSavedRoom(roomID: string) {
+		this.wasm?.removeSyncedRoom?.(roomID);
+		if (this.account.activeAccount?.saved_rooms?.[roomID]) {
+			this.account.activeAccount.saved_rooms[roomID].removed_at = Date.now();
+			await this.account.upsertStoredAccount(this.account.activeAccount, true);
+		}
+		notifications.notifyInfo('Removed saved room.');
+	}
+
+	async setVaultLockMode(mode: VaultLockMode, passphrase?: string) {
+		await this.account.setVaultLock(mode, passphrase);
+		notifications.notifySuccess(`Vault lock set to ${mode}.`);
 	}
 }
 

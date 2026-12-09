@@ -8,6 +8,8 @@
 	import ChatFeed from '#lib/components/ChatFeed.svelte';
 	import CallAudioSink from '#lib/components/CallAudioSink.svelte';
 	import SettingsModal from '#lib/components/SettingsModal.svelte';
+	import ApprovePairingModal from '#lib/components/ApprovePairingModal.svelte';
+	import VaultUnlockModal from '#lib/components/VaultUnlockModal.svelte';
 	import DMInviteModal from '#lib/components/DMInviteModal.svelte';
 	import LeaveConfirmModal from '#lib/components/LeaveConfirmModal.svelte';
 	import ToastStack from '#lib/components/ui/ToastStack.svelte';
@@ -19,7 +21,7 @@
 	import Button from '#lib/components/ui/Button.svelte';
 
 	onMount(() => {
-		void cotilla.init();
+		void cotilla.init().then(() => cotilla.initAccountVault());
 		return () => {
 			cotilla.destroy();
 		};
@@ -99,6 +101,8 @@
 
 	<!-- Modals and Overlays -->
 	<SettingsModal />
+	<ApprovePairingModal />
+	<VaultUnlockModal />
 	<DMInviteModal />
 	<LeaveConfirmModal />
 

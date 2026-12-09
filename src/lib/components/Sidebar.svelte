@@ -1,17 +1,21 @@
 <script lang="ts">
 	import { cotilla, short, ui } from '#lib';
-	import type { PeerInfo } from '#lib';
+	import type { UnifiedPeer } from '#lib';
 	import Avatar from './ui/Avatar.svelte';
 	import CopyInviteButton from './ui/CopyInviteButton.svelte';
 	import Icon from './ui/Icon.svelte';
 
 	let sessionList = $derived(Array.from(cotilla.sessions.values()));
-	let peerList = $derived(Array.from(cotilla.peers.values()));
+	let unifiedPeerList = $derived(cotilla.unifiedPeers());
+	let savedRooms = $derived(
+		cotilla.account.savedRooms.filter((r) => r.group_props?.type !== 'binary')
+	);
 
-	function openPeerMenu(peer: PeerInfo, e: MouseEvent) {
+	function openPeerMenu(peer: UnifiedPeer, e: MouseEvent) {
 		e.stopPropagation();
 		e.preventDefault();
-		const inCall = cotilla.callJoined && cotilla.callParticipants.has(peer.address);
+		const primaryAddr = peer.sessions[0] || peer.id;
+		const inCall = cotilla.callJoined && peer.sessions.some((s) => cotilla.callParticipants.has(s));
 		let x = e.clientX;
 		let y = e.clientY;
 		if (e.currentTarget instanceof HTMLElement && e.type === 'click') {
@@ -20,8 +24,8 @@
 			y = rect.bottom + 4;
 		}
 		ui.openPeerContextMenu({
-			peerAddr: peer.address,
-			shortAddr: peer.shortAddress,
+			peerAddr: peer.masterPub || primaryAddr,
+			shortAddr: peer.displayName || peer.shortAddress,
 			isDirect: peer.isDirect,
 			isCallParticipant: inCall,
 			invitedBy: peer.invitedBy,
@@ -119,7 +123,7 @@
 			>
 				<div class="flex items-center gap-2.5 min-w-0">
 					<span class="text-primary font-headline font-bold text-base">#</span>
-					<span class="font-headline text-sm font-semibold truncate">Group Room</span>
+					<span class="font-headline text-sm font-semibold truncate">{cotilla.activeRoomProps?.name || 'Group Room'}</span>
 				</div>
 				{#if cotilla.callJoined && !cotilla.callIsDM}
 					<div class="flex items-center gap-1 text-primary">
@@ -212,12 +216,52 @@
 					</div>
 				</div>
 			{/each}
+			<!-- Saved Rooms (Claimed Accounts Only, Binary Sync Groups Hidden) -->
+			{#if cotilla.account.isClaimed && savedRooms.length > 0}
+				<div class="px-2 pt-3 pb-1">
+					<span class="font-headline text-[10px] text-outline font-semibold tracking-wider uppercase">
+						Saved Rooms
+					</span>
+				</div>
+				{#each savedRooms as sr (sr.room_id)}
+					{@const st = cotilla.account.savedRoomStatuses.get(sr.room_id) || (sr.room_id === cotilla.roomID ? 'online' : 'offline')}
+					<div class="group flex items-center justify-between px-3 py-1.5 rounded-xl text-left transition-all text-on-surface-variant hover:bg-surface-container hover:text-on-surface">
+						<button
+							type="button"
+							class="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+							onclick={() => {
+								if (sr.room_id !== cotilla.roomID) {
+									void cotilla.joinRoomFromHash(`#room=${encodeURIComponent(sr.room_id)}&key=${encodeURIComponent(sr.bootstrap_key)}`);
+								}
+								ui.showCallStage = false;
+								ui.closeMobileSidebar();
+							}}
+						>
+							<span class="w-1.5 h-1.5 rounded-full shrink-0 {st === 'online' ? 'bg-emerald-400' : st === 'connecting' ? 'bg-amber-400 animate-pulse' : 'bg-outline/50'}"></span>
+							<span class="font-headline text-xs truncate {st === 'offline' ? 'opacity-60' : ''}">
+								{sr.group_props?.name || `#${short(sr.room_id)}`}
+							</span>
+						</button>
+						<button
+							type="button"
+							class="w-5 h-5 rounded-full flex items-center justify-center text-outline hover:text-error opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+							onclick={(e) => {
+								e.stopPropagation();
+								void cotilla.forgetSavedRoom(sr.room_id);
+							}}
+							title="Forget saved room"
+						>
+							<Icon name="close" class="text-[14px]" />
+						</button>
+					</div>
+				{/each}
+			{/if}
 		</nav>
 
 		<!-- Connected Peers Section -->
 		<div class="px-4 pt-6 pb-2 flex items-center justify-between">
 			<span class="font-headline text-[11px] text-outline font-semibold tracking-wider uppercase">
-				Room Peers ({cotilla.peerCount})
+				Room Peers ({unifiedPeerList.length})
 			</span>
 			<span class="w-2 h-2 rounded-full {cotilla.connected ? 'bg-primary' : 'bg-outline-variant'}" title={cotilla.statusText}></span>
 		</div>
@@ -229,27 +273,41 @@
 						<Avatar isLocal={true} size="sm" showStatus={true} isDirect={true} />
 						<div class="flex flex-col min-w-0">
 							<span class="font-headline text-xs font-semibold text-on-surface truncate">
-								{short(cotilla.me.address)} (You)
+								{cotilla.account.localDisplayName || short(cotilla.me.address)} (You)
 							</span>
-							<span class="font-code text-[10px] text-primary">Local Node</span>
+							<span class="font-code text-[10px] text-primary">
+								{cotilla.account.isClaimed ? 'Claimed' : 'Ephemeral'}
+							</span>
 						</div>
 					</div>
 				</li>
 			{/if}
 
-			{#each peerList as peer (peer.address)}
+			{#each unifiedPeerList as peer (peer.id)}
 				<li
 					class="relative group flex items-center justify-between px-3 py-2 rounded-xl hover:bg-surface-container transition-colors select-none"
 					oncontextmenu={(e) => openPeerMenu(peer, e)}
 				>
 					<div class="flex items-center gap-2.5 min-w-0 flex-1">
-						<Avatar isLocal={false} size="sm" showStatus={true} isDirect={peer.isDirect} />
+						{#if peer.avatarUrl}
+							<img src={peer.avatarUrl} alt={peer.displayName} class="w-8 h-8 rounded-full object-cover border border-white/10 shrink-0" />
+						{:else}
+							<Avatar isLocal={false} size="sm" showStatus={true} isDirect={peer.isDirect} />
+						{/if}
 						<div class="flex flex-col min-w-0">
-							<span class="font-headline text-xs font-semibold text-on-surface truncate">
-								{peer.shortAddress}
-							</span>
-							<span class="font-code text-[10px] text-on-surface-variant">
-								{peer.isDirect ? 'Direct P2P' : 'Relayed'}
+							<div class="flex items-center gap-1.5 min-w-0">
+								<span class="font-headline text-xs font-semibold text-on-surface truncate">
+									{peer.displayName}
+								</span>
+								<span class="px-1.5 py-0.2 rounded-full text-[9px] font-code shrink-0 {peer.isClaimed ? 'bg-emerald-500/15 text-emerald-300' : 'bg-surface-container-highest text-outline'}">
+									{peer.isClaimed ? 'Claimed' : 'Ephemeral'}
+								</span>
+								{#if peer.deviceCount > 1}
+									<span class="font-code text-[9px] text-outline shrink-0">({peer.deviceCount})</span>
+								{/if}
+							</div>
+							<span class="font-code text-[10px] text-on-surface-variant truncate">
+								{peer.status || (peer.isDirect ? 'Direct P2P' : 'Relayed')}
 							</span>
 						</div>
 					</div>
@@ -265,7 +323,7 @@
 				</li>
 			{/each}
 
-			{#if peerList.length === 0}
+			{#if unifiedPeerList.length === 0}
 				<li class="px-3 py-4 text-center">
 					<p class="font-body text-xs text-outline">
 						{cotilla.isEvicted ? 'Disconnected from group room' : 'Waiting for peers to join...'}

@@ -2,6 +2,8 @@
 	import { cotilla, short, ui, parseInviteInput, formatError, UI_VERSION } from '#lib';
 
 	let inviteInput = $state('');
+	let roomNameInput = $state('');
+	let roomDescInput = $state('');
 	let isCreating = $state(false);
 	let isJoining = $state(false);
 	let errorMessage = $state<string | null>(null);
@@ -10,7 +12,7 @@
 		isCreating = true;
 		errorMessage = null;
 		try {
-			await cotilla.createRoom();
+			await cotilla.createRoom(15 * 60 * 1000, roomNameInput, roomDescInput);
 		} catch (err: unknown) {
 			console.error('create room error', err);
 			errorMessage = formatError(err);
@@ -120,8 +122,24 @@
 						End-to-end encrypted WebRTC burner rooms. Zero persistence, zero databases. All conversations live and die entirely in peer RAM.
 					</p>
 
-					<!-- Primary Action Trigger -->
-					<div class="flex flex-wrap items-center gap-4 pt-2">
+					<!-- Optional Room Name & Description + Primary Action Trigger -->
+					<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-xl pt-1">
+						<input
+							type="text"
+							maxlength={80}
+							bind:value={roomNameInput}
+							placeholder="Optional room name"
+							class="h-10 rounded-xl bg-surface-container px-3.5 text-xs font-body text-on-surface placeholder:text-outline border border-white/5 focus:outline-none focus:border-primary/60"
+						/>
+						<input
+							type="text"
+							maxlength={512}
+							bind:value={roomDescInput}
+							placeholder="Optional description"
+							class="h-10 rounded-xl bg-surface-container px-3.5 text-xs font-body text-on-surface placeholder:text-outline border border-white/5 focus:outline-none focus:border-primary/60"
+						/>
+					</div>
+					<div class="flex flex-wrap items-center gap-4 pt-1">
 						<button
 							type="button"
 							class="inline-flex items-center gap-2 px-7 py-3.5 rounded-full bg-primary text-on-primary font-headline text-sm font-semibold hover:bg-primary-fixed glow-primary transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-md"
