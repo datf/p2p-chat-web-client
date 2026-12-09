@@ -23,6 +23,7 @@ export interface UnifiedPeer {
 	id: string; // masterPub || sessionPub
 	isClaimed: boolean;
 	masterPub?: string;
+	transportPub?: string;
 	fingerprint?: string;
 	displayName: string;
 	shortAddress: string;
@@ -82,9 +83,12 @@ export interface CallParticipant {
 	isLocal: boolean;
 	hasAudio: boolean;
 	hasVideo: boolean;
+	isScreen?: boolean;
 	isSpeaking: boolean;
 	videoKind?: 'cam' | 'screen';
 	audioStream?: MediaStream;
+	camStream?: MediaStream;
+	screenStream?: MediaStream;
 	videoStream?: MediaStream;
 	screenStartedAt?: number;
 }
@@ -107,6 +111,7 @@ export interface SessionTab {
 	name: string;
 	isDM: boolean;
 	peerAddr?: string;
+	peerMasterPub?: string;
 	roomID?: string;
 	roomKey?: string;
 	unreadCount: number;

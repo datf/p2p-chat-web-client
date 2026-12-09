@@ -45,6 +45,7 @@ export class AccountStore {
 	localStatus = $state('');
 
 	profilesByKey = new SvelteMap<string, UserProfile>();
+	profilesVersion = $state(0);
 	avatarsByHash = new SvelteMap<string, string>(); // hash -> ObjectURL
 	groupPropsByRoom = new SvelteMap<string, GroupProperties>();
 	savedRoomStatuses = new SvelteMap<string, 'connecting' | 'online' | 'offline'>();
@@ -132,6 +133,24 @@ export class AccountStore {
 		if (this.activeAccount?.profile) {
 			this.localDisplayName = this.activeAccount.profile.display_name || '';
 			this.localStatus = this.activeAccount.profile.status || '';
+			const avHash = this.activeAccount.profile.avatar_hash;
+			const avMime = this.activeAccount.profile.avatar_mime || 'image/webp';
+			const avRaw = this.activeAccount.avatar_bytes;
+			if (avHash && avRaw && !this.avatarsByHash.has(avHash)) {
+				try {
+					let bytes: Uint8Array | null = null;
+					if (typeof avRaw === 'string' && avRaw.length > 0) {
+						const bin = atob(avRaw);
+						bytes = new Uint8Array(bin.length);
+						for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+					} else if (Array.isArray(avRaw) && avRaw.length > 0) {
+						bytes = new Uint8Array(avRaw);
+					}
+					if (bytes && bytes.byteLength > 0) {
+						this.installAvatarObjectUrl(avHash, avMime, bytes);
+					}
+				} catch {}
+			}
 		}
 	}
 
@@ -205,6 +224,11 @@ export class AccountStore {
 				if (key) {
 					this.profilesByKey.set(key, prof);
 					if (prof.session_pub) this.profilesByKey.set(prof.session_pub, prof);
+					const tp =
+						wasm.resolvePeerTransport?.(roomID, prof.session_pub || '') ||
+						(prof.master_pub ? wasm.resolvePeerTransport?.(roomID, prof.master_pub) : '');
+					if (tp) this.profilesByKey.set(tp, prof);
+					this.profilesVersion++;
 				}
 				if (prof.avatar_hash && !this.avatarsByHash.has(prof.avatar_hash)) {
 					void this.ensureAvatarLoaded(roomID, prof.avatar_hash);
@@ -214,6 +238,7 @@ export class AccountStore {
 
 		wasm.setOnAvatarReady?.((hash: string, mime: string, bytes: Uint8Array) => {
 			this.installAvatarObjectUrl(hash, mime, bytes);
+			this.profilesVersion++;
 			void putCachedAvatar(hash, mime, bytes);
 		});
 

@@ -22,6 +22,7 @@ export class RoomStore {
 	activeEpoch = $state(0);
 
 	peers = new SvelteMap<string, PeerInfo>();
+	membershipVersion = $state(0);
 	peerCount = $state(0);
 	directPeerCount = $state(0);
 	overlayPeerCount = $state(0);
@@ -29,6 +30,10 @@ export class RoomStore {
 
 	recentRooms = $state<RecentRoom[]>([]);
 	currentRoomHash = $state<string>('');
+
+	bumpMembership() {
+		this.membershipVersion++;
+	}
 
 	constructor() {
 		this.recentRooms = loadRecentRooms();

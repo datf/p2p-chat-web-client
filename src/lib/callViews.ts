@@ -37,10 +37,25 @@ export function buildCallViews(
 				});
 			}
 		} else {
-			// Remote participant
-			const isSharingScreen = p.videoKind === 'screen';
-			if (isSharingScreen && p.hasVideo && p.videoStream) {
-				// Dedicated screen view
+			// Remote participant: emit separate cam and screen tiles symmetrically with local.
+			const isSharingScreen = Boolean(p.isScreen || p.videoKind === 'screen');
+			const camStream = p.camStream ?? (p.videoKind !== 'screen' ? p.videoStream : undefined);
+			const screenStream = p.screenStream ?? (p.videoKind === 'screen' ? p.videoStream : undefined);
+			const camHasVideo = Boolean(p.hasVideo && camStream);
+
+			views.push({
+				id: `cam:${p.peerAddr}`,
+				peerAddr: p.peerAddr,
+				title: p.shortAddr,
+				kind: 'participant',
+				isLocal: false,
+				hasAudio: p.hasAudio,
+				hasVideo: camHasVideo,
+				isSpeaking: p.isSpeaking,
+				stream: camHasVideo ? camStream : undefined
+			});
+
+			if (isSharingScreen) {
 				views.push({
 					id: `screen:${p.peerAddr}`,
 					peerAddr: p.peerAddr,
@@ -48,35 +63,10 @@ export function buildCallViews(
 					kind: 'screen',
 					isLocal: false,
 					hasAudio: false,
-					hasVideo: true,
+					hasVideo: !!screenStream,
 					isSpeaking: false,
-					stream: p.videoStream,
+					stream: screenStream,
 					screenStartedAt: p.screenStartedAt || 0
-				});
-
-				// Remote participant avatar tile
-				views.push({
-					id: `cam:${p.peerAddr}`,
-					peerAddr: p.peerAddr,
-					title: p.shortAddr,
-					kind: 'participant',
-					isLocal: false,
-					hasAudio: p.hasAudio,
-					hasVideo: false,
-					isSpeaking: p.isSpeaking,
-					stream: undefined
-				});
-			} else {
-				views.push({
-					id: `cam:${p.peerAddr}`,
-					peerAddr: p.peerAddr,
-					title: p.shortAddr,
-					kind: 'participant',
-					isLocal: false,
-					hasAudio: p.hasAudio,
-					hasVideo: p.hasVideo && !!p.videoStream,
-					isSpeaking: p.isSpeaking,
-					stream: p.videoStream
 				});
 			}
 		}

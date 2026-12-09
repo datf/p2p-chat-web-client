@@ -24,7 +24,15 @@
 </script>
 
 <Modal open={cotilla.account.vaultLocked} maxWidth="max-w-sm" onclose={handleSkipEphemeral}>
-	<div class="flex flex-col gap-4">
+	<form
+		class="flex flex-col gap-4"
+		onsubmit={(e) => {
+			e.preventDefault();
+			if (!unlocking && (cotilla.account.lockMode !== 'passphrase' || passphrase)) {
+				void handleUnlock();
+			}
+		}}
+	>
 		<h2 class="font-headline text-lg font-bold text-on-surface">Unlock Account Vault</h2>
 		{#if cotilla.account.lockMode === 'passkey_prf'}
 			<p class="font-body text-sm text-on-surface-variant">
@@ -35,11 +43,13 @@
 				Enter your vault passphrase to decrypt your saved accounts.
 			</p>
 			<input
+				id="vault-unlock-passphrase"
+				name="vault-unlock-passphrase"
 				type="password"
+				autocomplete="current-password"
 				bind:value={passphrase}
 				placeholder="Vault passphrase"
-				onkeydown={(e) => e.key === 'Enter' && handleUnlock()}
-				class="w-full bg-surface-container-low border border-white/10 rounded-xl px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary"
+				class="w-full bg-surface-container-low border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary"
 			/>
 		{/if}
 		<div class="flex items-center justify-between gap-2">
@@ -51,13 +61,12 @@
 				Use Ephemeral Instead
 			</button>
 			<button
-				type="button"
+				type="submit"
 				disabled={unlocking || (cotilla.account.lockMode === 'passphrase' && !passphrase)}
-				class="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-headline font-semibold cursor-pointer disabled:opacity-50"
-				onclick={handleUnlock}
+				class="px-4 py-2 rounded-lg bg-primary text-on-primary text-xs font-headline font-semibold cursor-pointer disabled:opacity-50"
 			>
 				{unlocking ? 'Unlocking…' : 'Unlock'}
 			</button>
 		</div>
-	</div>
+	</form>
 </Modal>

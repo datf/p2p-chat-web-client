@@ -8,7 +8,18 @@
 	let gain = $derived(target ? cotilla.getPeerGain(target.peerAddr) : 1);
 	let percent = $derived(Math.round(gain * 100));
 
-	let isPeerInRoom = $derived(target ? cotilla.peers.has(target.peerAddr) : false);
+	let isPeerInRoom = $derived(
+		target
+			? cotilla.peers.has(target.transportPub || target.peerAddr) ||
+				cotilla.peers.has(target.peerAddr) ||
+				cotilla.unifiedPeers().some(
+					(p) =>
+						p.id === target.peerAddr ||
+						p.sessions.includes(target.peerAddr) ||
+						(!!target.transportPub && p.transportPub === target.transportPub)
+				)
+			: false
+	);
 	let isPinned = $derived(target?.viewId ? ui.pinnedViewId === target.viewId : false);
 	let fitMode = $derived(target?.viewId ? ui.getTileFitMode(target.viewId) : 'contain');
 
@@ -59,11 +70,12 @@
 	function handleStartDM(e: MouseEvent) {
 		e.stopPropagation();
 		if (!target) return;
-		const addr = target.peerAddr;
+		const addr = target.transportPub || target.peerAddr;
+		const masterPub = target.masterPub;
 		ui.closePeerContextMenu();
 		ui.showCallStage = false;
 		ui.closeMobileSidebar();
-		cotilla.startDM(addr);
+		cotilla.startDM(addr, masterPub);
 	}
 
 	function handlePeerInfo(e: MouseEvent) {

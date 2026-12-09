@@ -4,14 +4,8 @@
 	import GroupEditModal from './GroupEditModal.svelte';
 
 	let editGroupOpen = $state(false);
-	const myAvatarUrl = $derived(
-		cotilla.account.getAvatarUrl(cotilla.account.activeAccount?.profile?.avatar_hash)
-	);
-	const myLabel = $derived(
-		cotilla.account.localDisplayName ||
-			cotilla.account.activeAccount?.profile?.display_name ||
-			short(cotilla.me?.address)
-	);
+	const myAvatarUrl = $derived(cotilla.myAvatarUrl);
+	const myLabel = $derived(cotilla.myDisplayName);
 </script>
 
 <header class="{ui.isFullscreen ? 'hidden' : 'hidden md:flex'} h-14 px-4 bg-surface-container-low border-b border-white/5 items-center justify-between z-30 select-none shrink-0">

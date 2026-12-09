@@ -813,31 +813,42 @@
 						</div>
 					</div>
 
-					<div class="flex flex-col gap-2">
+					<form
+						class="flex flex-col gap-2"
+						onsubmit={(e) => {
+							e.preventDefault();
+							handleSaveIceServers();
+						}}
+					>
 						<label for="ice-urls" class="font-headline text-xs font-semibold text-outline uppercase tracking-wider">
 							STUN / TURN (ICE) Servers
 						</label>
 						<input
 							id="ice-urls"
+							name="ice-urls"
 							type="text"
 							bind:value={iceUrlsInput}
 							placeholder="Inherit from server (default: Google & Cloudflare STUN)"
-							class="w-full bg-surface-container-low border border-white/10 rounded-xl px-3 py-2 font-code text-xs text-on-surface focus:outline-none focus:border-primary"
+							class="w-full bg-surface-container-low border border-white/10 rounded-lg px-3 py-2 font-code text-xs text-on-surface focus:outline-none focus:border-primary"
 						/>
 						<div class="grid grid-cols-2 gap-2">
 							<input
 								id="ice-username"
+								name="ice-username"
 								type="text"
+								autocomplete="off"
 								bind:value={iceUsernameInput}
 								placeholder="TURN username (optional)"
-								class="bg-surface-container-low border border-white/10 rounded-xl px-3 py-2 font-code text-xs text-on-surface focus:outline-none focus:border-primary"
+								class="bg-surface-container-low border border-white/10 rounded-lg px-3 py-2 font-code text-xs text-on-surface focus:outline-none focus:border-primary"
 							/>
 							<input
 								id="ice-credential"
+								name="ice-credential"
 								type="password"
+								autocomplete="off"
 								bind:value={iceCredentialInput}
 								placeholder="TURN credential (optional)"
-								class="bg-surface-container-low border border-white/10 rounded-xl px-3 py-2 font-code text-xs text-on-surface focus:outline-none focus:border-primary"
+								class="bg-surface-container-low border border-white/10 rounded-lg px-3 py-2 font-code text-xs text-on-surface focus:outline-none focus:border-primary"
 							/>
 						</div>
 						<div class="flex items-center justify-between gap-2">
@@ -846,15 +857,14 @@
 							</p>
 							<div class="flex items-center gap-2 shrink-0">
 								<button
-									type="button"
-									class="px-4 py-2 rounded-xl bg-primary text-on-primary hover:bg-primary-fixed text-xs font-headline font-semibold transition-all cursor-pointer"
-									onclick={handleSaveIceServers}
+									type="submit"
+									class="px-4 py-2 rounded-lg bg-primary text-on-primary hover:bg-primary-fixed text-xs font-headline font-semibold transition-all cursor-pointer"
 								>
 									Save
 								</button>
 								<button
 									type="button"
-									class="px-3 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-xs font-headline font-semibold text-on-surface transition-all cursor-pointer"
+									class="px-3 py-2 rounded-lg bg-surface-container-high hover:bg-surface-bright text-xs font-headline font-semibold text-on-surface transition-all cursor-pointer"
 									onclick={handleResetIceServers}
 									title="Reset to server-advertised or default STUN"
 								>
@@ -862,7 +872,7 @@
 								</button>
 							</div>
 						</div>
-					</div>
+					</form>
 				{/if}
 			</div>
 

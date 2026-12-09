@@ -24,7 +24,9 @@
 			y = rect.bottom + 4;
 		}
 		ui.openPeerContextMenu({
-			peerAddr: peer.masterPub || primaryAddr,
+			peerAddr: primaryAddr,
+			transportPub: peer.transportPub || primaryAddr,
+			masterPub: peer.masterPub,
 			shortAddr: peer.displayName || peer.shortAddress,
 			isDirect: peer.isDirect,
 			isCallParticipant: inCall,
@@ -163,6 +165,7 @@
 			<!-- 1:1 Direct Message Sessions -->
 			{#each sessionList.filter((s) => s.isDM) as sess (sess.id)}
 				{@const inThisDMCall = cotilla.callJoined && cotilla.callIsDM && cotilla.callScopeID === sess.roomID}
+				{@const dmProfile = cotilla.resolvePeerProfile(sess.peerAddr, sess.peerMasterPub, sess.roomID)}
 				<div
 					class="group flex items-center justify-between px-3 py-2 rounded-xl text-left transition-all {cotilla.activeSessionId === sess.id && !ui.showCallStage
 						? 'bg-surface-container-high text-on-surface shadow-sm'
@@ -177,8 +180,12 @@
 							ui.closeMobileSidebar();
 						}}
 					>
-						<Icon name="forum" class="text-[16px] text-secondary" />
-						<span class="font-headline text-xs font-semibold truncate">{sess.name}</span>
+						{#if dmProfile.avatarUrl}
+							<img src={dmProfile.avatarUrl} alt={dmProfile.displayName} class="w-5 h-5 rounded-full object-cover shrink-0" />
+						{:else}
+							<Icon name="forum" class="text-[16px] text-secondary shrink-0" />
+						{/if}
+						<span class="font-headline text-xs font-semibold truncate">{dmProfile.displayName || sess.name}</span>
 					</button>
 
 					<div class="flex items-center gap-1">
@@ -285,6 +292,8 @@
 
 			{#each unifiedPeerList as peer (peer.id)}
 				<li
+					data-peer-id={peer.id}
+					data-transport-pub={peer.transportPub || ''}
 					class="relative group flex items-center justify-between px-3 py-2 rounded-xl hover:bg-surface-container transition-colors select-none"
 					oncontextmenu={(e) => openPeerMenu(peer, e)}
 				>
@@ -341,18 +350,22 @@
 	<!-- Sidebar Footer: Status & Quick Controls -->
 	<div class="p-3 bg-surface-container-low border-t border-white/5 flex items-center justify-between">
 		<div class="flex items-center gap-2 min-w-0">
-			<div class="w-8 h-8 rounded-full bg-surface-container-high flex items-center justify-center text-primary shrink-0">
-				<Icon name="verified_user" class="text-[18px]" />
-			</div>
+			{#if cotilla.myAvatarUrl}
+				<img src={cotilla.myAvatarUrl} alt={cotilla.myDisplayName} class="w-8 h-8 rounded-full object-cover border border-white/10 shrink-0" />
+			{:else}
+				<div class="w-8 h-8 rounded-full bg-surface-container-high flex items-center justify-center text-primary shrink-0">
+					<Icon name={cotilla.account.isClaimed ? 'verified_user' : 'person'} class="text-[18px]" />
+				</div>
+			{/if}
 			<div class="flex flex-col min-w-0">
 				<span class="font-headline text-xs font-bold text-on-surface truncate">
-					{short(cotilla.me?.address)}
+					{cotilla.myDisplayName}
 				</span>
 				<span class="font-code text-[10px] text-primary truncate">
 					{#if import.meta.env.DEV}
 						Epoch {cotilla.activeEpoch}
 					{:else}
-						Encrypted E2E
+						{cotilla.account.isClaimed ? 'Claimed Account' : 'Encrypted E2E'}
 					{/if}
 				</span>
 			</div>

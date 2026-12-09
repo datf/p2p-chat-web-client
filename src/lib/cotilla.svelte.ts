@@ -418,6 +418,14 @@ export class CotillaStore {
 					this.calls.removePeerMedia(removedAddr);
 				}
 			});
+			this.room.bumpMembership();
+		});
+
+		this.client.on('channelMembersChanged', (ev: any) => {
+			this.room.bumpMembership();
+			if (ev?.roomID && this.account.savedRoomStatuses.has(ev.roomID)) {
+				this.account.savedRoomStatuses.set(ev.roomID, 'online');
+			}
 		});
 
 		this.client.on('memberEvicted', (ev: any) => {
@@ -584,6 +592,7 @@ export class CotillaStore {
 			if (ev?.commit?.epoch_id) {
 				this.room.activeEpoch = ev.commit.epoch_id;
 			}
+			this.room.bumpMembership();
 		});
 
 		this.client.on('sframeKeysUpdated', (ev: any) => {
@@ -597,7 +606,14 @@ export class CotillaStore {
 		});
 
 		this.client.on('callRemoteTrack', (ev: any) => {
-			this.calls.handleRemoteTrack(this.client, ev?.scopeID, ev?.peerAddr, ev?.kind, ev?.track, ev?.stream);
+			this.calls.handleRemoteTrack(
+				this.client,
+				ev?.scopeID,
+				ev?.peerAddr,
+				ev?.mediaKind || ev?.kind,
+				ev?.track,
+				ev?.stream
+			);
 		});
 
 		this.client.on('callPeerLeft', (ev: any) => {
@@ -690,8 +706,28 @@ export class CotillaStore {
 	}
 
 	autoRejoinSavedRooms() {
+		// Restore saved 1:1 DM channels for claimed accounts.
+		const savedDMs = Object.values(this.account.activeAccount?.saved_dms ?? {});
+		for (const dm of savedDMs) {
+			if (!dm?.scope_id || !dm.room_key) continue;
+			if (dm.removed_at && dm.removed_at >= (dm.joined_at || 0)) continue;
+			const peerAddr = dm.peer_addr || dm.peer_master_pub || '';
+			if (!peerAddr) continue;
+			try {
+				this.client?.registerDMSession?.(dm.scope_id, dm.room_key, peerAddr, dm.peer_master_pub || '');
+			} catch {}
+			this.chat.ensureDMSession(peerAddr, dm.scope_id, dm.room_key, dm.peer_master_pub);
+		}
+
 		const rooms = this.account.savedRooms;
 		if (!rooms.length || !this.wasm?.joinChannel) return;
+		const scheduleSlice = (fn: () => void) => {
+			if (typeof requestIdleCallback === 'function') {
+				requestIdleCallback(() => fn(), { timeout: 500 });
+			} else {
+				queueMicrotask(fn);
+			}
+		};
 		for (const r of rooms) {
 			if (!r.room_id || !r.bootstrap_key) continue;
 			if (r.room_id === this.room.roomID) {
@@ -699,17 +735,11 @@ export class CotillaStore {
 				continue;
 			}
 			this.account.savedRoomStatuses.set(r.room_id, 'connecting');
-			try {
-				this.wasm.joinChannel(r.room_id, r.bootstrap_key);
-			} catch {}
-			setTimeout(() => {
+			scheduleSlice(() => {
 				try {
-					const members = JSON.parse(this.wasm?.channelMembers?.(r.room_id) || '[]');
-					this.account.savedRoomStatuses.set(r.room_id, Array.isArray(members) && members.length > 0 ? 'online' : 'offline');
-				} catch {
-					this.account.savedRoomStatuses.set(r.room_id, 'offline');
-				}
-			}, 4000);
+					this.wasm?.joinChannel?.(r.room_id, r.bootstrap_key);
+				} catch {}
+			});
 		}
 	}
 
@@ -988,17 +1018,47 @@ export class CotillaStore {
 
 	// ---- Direct Messaging ----
 
-	startDM(peer: string) {
-		if (this.chat.sessions.has(peer)) {
-			this.chat.switchSession(peer);
+	private persistSavedDM(peerAddr: string, peerMasterPub: string | undefined, roomID: string, roomKey: string, title?: string) {
+		if (!this.account.isClaimed || !roomID || !roomKey) return;
+		const rec = {
+			scope_id: roomID,
+			room_key: roomKey,
+			peer_master_pub: peerMasterPub || undefined,
+			peer_addr: peerAddr || undefined,
+			title: title || undefined,
+			joined_at: Date.now()
+		};
+		try {
+			this.wasm?.saveSyncedDM?.(JSON.stringify(rec));
+		} catch {}
+		if (this.account.activeAccount) {
+			if (!this.account.activeAccount.saved_dms) {
+				this.account.activeAccount.saved_dms = {};
+			}
+			this.account.activeAccount.saved_dms[roomID] = rec;
+			void this.account.upsertStoredAccount(this.account.activeAccount, true);
+		}
+	}
+
+	startDM(peer: string, masterPub?: string) {
+		const roomID = this.room.roomID || '';
+		const resolvedTransport =
+			(roomID && this.wasm?.resolvePeerTransport?.(roomID, peer)) ||
+			(masterPub && roomID && this.wasm?.resolvePeerTransport?.(roomID, masterPub)) ||
+			peer;
+		if (this.chat.sessions.has(resolvedTransport)) {
+			this.chat.switchSession(resolvedTransport);
 			return;
 		}
 		try {
-			const res = this.client?.sendDirectInvite(peer, 'dm', 'Private Chat');
+			const res = this.client?.sendDirectInvite(resolvedTransport, 'dm', 'Private Chat');
 			if (res?.status === 'ok' && res.payload) {
-				this.chat.ensureDMSession(peer, res.payload.room_id, res.payload.room_key);
-				this.chat.switchSession(peer);
-				this.chat.appendSystemMessage(peer, `Direct invite sent to ${short(peer)}. Waiting for response...`);
+				this.client?.registerDMSession?.(res.payload.room_id, res.payload.room_key, resolvedTransport, masterPub || '');
+				this.chat.ensureDMSession(resolvedTransport, res.payload.room_id, res.payload.room_key, masterPub);
+				this.persistSavedDM(resolvedTransport, masterPub, res.payload.room_id, res.payload.room_key, 'Private Chat');
+				this.chat.switchSession(resolvedTransport);
+				const label = this.resolvePeerProfile(resolvedTransport, masterPub).displayName;
+				this.chat.appendSystemMessage(resolvedTransport, `Direct invite sent to ${label}. Waiting for response...`);
 			} else {
 				notifications.notifyError(`Failed to send direct invite: ${res?.error || 'Unknown error'}`);
 			}
@@ -1013,8 +1073,10 @@ export class CotillaStore {
 			const { raw, inv, pay } = this.chat.pendingDMInvite;
 			this.client.respondDirectInvite(raw, accept);
 			if (accept && pay?.room_id && pay.room_key && inv?.from_sign_pub) {
-				this.client.registerDMSession(pay.room_id, pay.room_key, inv.from_sign_pub);
-				this.chat.ensureDMSession(inv.from_sign_pub, pay.room_id, pay.room_key);
+				const peerMaster = pay.sender_master_pub || '';
+				this.client.registerDMSession(pay.room_id, pay.room_key, inv.from_sign_pub, peerMaster);
+				this.chat.ensureDMSession(inv.from_sign_pub, pay.room_id, pay.room_key, peerMaster || undefined);
+				this.persistSavedDM(inv.from_sign_pub, peerMaster || undefined, pay.room_id, pay.room_key, pay.title);
 				this.chat.switchSession(inv.from_sign_pub);
 			}
 		} catch (err: unknown) {
@@ -1032,6 +1094,15 @@ export class CotillaStore {
 		const closing = this.chat.sessions.get(id);
 		if (closing?.roomID && this.calls.callJoined && this.calls.callScopeID === closing.roomID) {
 			this.leaveVoiceCall();
+		}
+		if (closing?.isDM && closing.roomID) {
+			try {
+				this.wasm?.removeSyncedDM?.(closing.roomID);
+			} catch {}
+			if (this.account.activeAccount?.saved_dms?.[closing.roomID]) {
+				this.account.activeAccount.saved_dms[closing.roomID].removed_at = Date.now();
+				void this.account.upsertStoredAccount(this.account.activeAccount, true);
+			}
 		}
 		this.chat.closeSession(id);
 	}
@@ -1166,60 +1237,140 @@ export class CotillaStore {
 		return !!gp.creator_session_pub && (gp.creator_session_pub === mySess || gp.creator_session_pub === this.room.me?.address);
 	}
 
+	get myDisplayName(): string {
+		return (
+			this.account.localDisplayName ||
+			this.account.activeAccount?.profile?.display_name ||
+			(this.room.me?.address ? short(this.room.me.address) : 'Anonymous')
+		);
+	}
+
+	get myAvatarUrl(): string | null {
+		const hash = this.account.activeAccount?.profile?.avatar_hash;
+		return hash ? this.account.getAvatarUrl(hash) || null : null;
+	}
+
+	resolvePeerProfile(addr?: string, masterPub?: string, scopeID?: string): {
+		displayName: string;
+		avatarUrl?: string;
+		isClaimed: boolean;
+		status?: string;
+	} {
+		void this.account.profilesVersion;
+		const prof =
+			(masterPub ? this.account.getProfile(masterPub) : undefined) ||
+			(addr ? this.account.getProfile(addr) : undefined);
+		const avatarHash = prof?.avatar_hash;
+		let avatarUrl = avatarHash ? this.account.getAvatarUrl(avatarHash) : undefined;
+		if (avatarHash && !avatarUrl && scopeID) {
+			void this.account.ensureAvatarLoaded(scopeID, avatarHash);
+		}
+		return {
+			displayName: prof?.display_name || short(masterPub || addr || ''),
+			avatarUrl,
+			isClaimed: Boolean(masterPub || prof?.master_pub),
+			status: prof?.status
+		};
+	}
+
 	unifiedPeers(): UnifiedPeer[] {
+		// Establish reactive dependencies on membership and profile mutations.
+		void this.room.membershipVersion;
+		void this.account.profilesVersion;
 		const rawPeers = this.peerList();
+		const rawByAddr = new Map(rawPeers.map((p) => [p.address, p]));
 		const roomID = this.room.roomID;
-		const memberMeta = new Map<string, { master_pub?: string; fingerprint?: string; is_claimed?: boolean }>();
+		const selfTransport = this.room.me?.address || '';
+		const selfSession = roomID ? this.wasm?.channelSessionAddress?.(roomID) || '' : '';
+
+		let members: Array<{
+			session_pub: string;
+			master_pub?: string;
+			transport_pub?: string;
+			fingerprint?: string;
+			is_claimed?: boolean;
+			is_direct?: boolean;
+		}> = [];
 		if (roomID && this.wasm?.channelMembers) {
 			try {
-				const arr = JSON.parse(this.wasm.channelMembers(roomID)) as Array<{
-					session_pub: string;
-					master_pub?: string;
-					fingerprint?: string;
-					is_claimed?: boolean;
-				}>;
-				for (const m of arr || []) {
-					memberMeta.set(m.session_pub, m);
+				const parsed = JSON.parse(this.wasm.channelMembers(roomID));
+				if (Array.isArray(parsed)) {
+					members = parsed;
 				}
 			} catch {}
 		}
 
 		const grouped = new Map<string, UnifiedPeer>();
-		for (const p of rawPeers) {
-			const meta = memberMeta.get(p.address);
-			const masterPub = meta?.master_pub || p.masterPub || '';
-			const canonicalId = masterPub || p.address;
-			const prof = this.account.getProfile(canonicalId) || this.account.getProfile(p.address);
+
+		const mergeEntry = (
+			sessionPub: string,
+			transportPub: string,
+			masterPub: string,
+			fingerprint: string | undefined,
+			isClaimed: boolean,
+			isDirect: boolean
+		) => {
+			if (!sessionPub) return;
+			if ((selfSession && sessionPub === selfSession) || (selfTransport && (sessionPub === selfTransport || transportPub === selfTransport))) {
+				return;
+			}
+			const rawPeer = rawByAddr.get(transportPub) || rawByAddr.get(sessionPub);
+			const canonicalId = masterPub || sessionPub;
+			const prof =
+				(masterPub ? this.account.getProfile(masterPub) : undefined) ||
+				this.account.getProfile(sessionPub) ||
+				(transportPub ? this.account.getProfile(transportPub) : undefined);
 			const existing = grouped.get(canonicalId);
 			if (!existing) {
 				grouped.set(canonicalId, {
 					id: canonicalId,
-					isClaimed: Boolean(masterPub || meta?.is_claimed),
+					isClaimed: Boolean(masterPub || isClaimed),
 					masterPub: masterPub || undefined,
-					fingerprint: meta?.fingerprint || (masterPub ? this.wasm?.masterFingerprint?.(masterPub) : undefined),
-					displayName: prof?.display_name || p.displayName || short(canonicalId),
+					transportPub: transportPub || undefined,
+					fingerprint: fingerprint || (masterPub ? this.wasm?.masterFingerprint?.(masterPub) : undefined),
+					displayName: prof?.display_name || rawPeer?.displayName || short(canonicalId),
 					shortAddress: short(canonicalId),
 					status: masterPub ? prof?.status : undefined,
 					avatarHash: masterPub ? prof?.avatar_hash : undefined,
 					avatarUrl: masterPub ? this.account.getAvatarUrl(prof?.avatar_hash) : undefined,
-					sessions: [p.address],
+					sessions: [sessionPub],
 					deviceCount: 1,
-					isDirect: p.isDirect,
-					isSpeaking: p.isSpeaking,
-					hasAudio: p.hasAudio,
-					hasVideo: p.hasVideo,
-					invitedBy: p.invitedBy,
-					latencyMs: p.latencyMs
+					isDirect: Boolean(isDirect || rawPeer?.isDirect),
+					isSpeaking: Boolean(rawPeer?.isSpeaking),
+					hasAudio: Boolean(rawPeer?.hasAudio),
+					hasVideo: Boolean(rawPeer?.hasVideo),
+					invitedBy: rawPeer?.invitedBy,
+					latencyMs: rawPeer?.latencyMs
 				});
 			} else {
-				if (!existing.sessions.includes(p.address)) {
-					existing.sessions.push(p.address);
+				if (!existing.sessions.includes(sessionPub)) {
+					existing.sessions.push(sessionPub);
 					existing.deviceCount = existing.sessions.length;
 				}
-				existing.isDirect = existing.isDirect || p.isDirect;
-				existing.isSpeaking = existing.isSpeaking || p.isSpeaking;
-				existing.hasAudio = existing.hasAudio || p.hasAudio;
-				existing.hasVideo = existing.hasVideo || p.hasVideo;
+				if (!existing.transportPub && transportPub) {
+					existing.transportPub = transportPub;
+				}
+				existing.isDirect = existing.isDirect || Boolean(isDirect || rawPeer?.isDirect);
+				existing.isSpeaking = existing.isSpeaking || Boolean(rawPeer?.isSpeaking);
+				existing.hasAudio = existing.hasAudio || Boolean(rawPeer?.hasAudio);
+				existing.hasVideo = existing.hasVideo || Boolean(rawPeer?.hasVideo);
+			}
+		};
+
+		if (members.length > 0) {
+			for (const m of members) {
+				mergeEntry(
+					m.session_pub,
+					m.transport_pub || '',
+					m.master_pub || '',
+					m.fingerprint,
+					Boolean(m.is_claimed),
+					Boolean(m.is_direct)
+				);
+			}
+		} else {
+			for (const p of rawPeers) {
+				mergeEntry(p.address, p.address, p.masterPub || '', p.fingerprint, Boolean(p.isClaimed), p.isDirect);
 			}
 		}
 		return Array.from(grouped.values());
@@ -1407,6 +1558,13 @@ export class CotillaStore {
 		}
 		if (this.account.activeAccount) {
 			this.account.activeAccount.profile = res;
+			if (bytes && bytes.byteLength > 0) {
+				let bin = '';
+				for (let i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]);
+				this.account.activeAccount.avatar_bytes = btoa(bin);
+			} else {
+				this.account.activeAccount.avatar_bytes = undefined;
+			}
 			await this.account.upsertStoredAccount(this.account.activeAccount, true);
 		}
 		notifications.notifySuccess(bytes ? 'Avatar updated.' : 'Avatar removed.');

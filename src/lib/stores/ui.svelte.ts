@@ -16,6 +16,8 @@ export interface PeerInfoTarget {
 
 export interface PeerContextMenuTarget {
 	peerAddr: string;
+	transportPub?: string;
+	masterPub?: string;
 	shortAddr: string;
 	isLocal?: boolean;
 	isCallParticipant?: boolean;

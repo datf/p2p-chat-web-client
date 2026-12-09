@@ -210,7 +210,7 @@
 		scanningCamera = true;
 		try {
 			const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-			await new Promise((r) => setTimeout(r, 50));
+			await new Promise((r) => requestAnimationFrame(r));
 			if (scanVideoEl) {
 				scanVideoEl.srcObject = stream;
 				await scanVideoEl.play();
@@ -650,45 +650,61 @@
 		</div>
 
 		<!-- Encrypted Backup Export / Import -->
-		<div class="flex items-center gap-2 flex-wrap pt-2 border-t border-white/5">
+		<form
+			class="flex items-center gap-2 flex-wrap pt-2 border-t border-white/5"
+			onsubmit={(e) => {
+				e.preventDefault();
+				if (cotilla.account.isClaimed) void handleExportBackup();
+			}}
+		>
 			<input
+				id="backup-passphrase"
+				name="backup-passphrase"
 				type="password"
+				autocomplete="new-password"
 				bind:value={backupPassphrase}
 				placeholder="Backup passphrase"
-				class="flex-1 min-w-40 bg-surface-container-lowest border border-white/10 rounded-xl px-3 py-1.5 text-xs text-on-surface"
+				class="flex-1 min-w-40 bg-surface-container-lowest border border-white/10 rounded-lg px-3 py-1.5 text-xs text-on-surface"
 			/>
 			{#if cotilla.account.isClaimed}
 				<button
-					type="button"
-					class="px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-headline text-on-surface cursor-pointer"
-					onclick={handleExportBackup}
+					type="submit"
+					class="px-3 py-1.5 rounded-lg bg-surface-container-high text-xs font-headline text-on-surface cursor-pointer"
 				>
 					Export Backup
 				</button>
 			{/if}
-			<label class="px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-headline text-on-surface cursor-pointer">
+			<label class="px-3 py-1.5 rounded-lg bg-surface-container-high text-xs font-headline text-on-surface cursor-pointer">
 				Import Backup
 				<input type="file" class="hidden" onchange={handleImportBackup} />
 			</label>
-		</div>
+		</form>
 
 		<!-- Vault Lock -->
 		<div class="flex flex-col gap-2 pt-2 border-t border-white/5">
 			<div class="flex items-center justify-between">
 				<span class="font-headline text-xs font-semibold text-outline uppercase">Vault Lock (Current: {cotilla.account.lockMode})</span>
 			</div>
-			<div class="flex items-center gap-2 flex-wrap">
+			<form
+				class="flex items-center gap-2 flex-wrap"
+				onsubmit={(e) => {
+					e.preventDefault();
+					if (!busy && vaultPassphrase) void handleLockModeChange('passphrase');
+				}}
+			>
 				<input
+					id="vault-lock-passphrase"
+					name="vault-lock-passphrase"
 					type="password"
+					autocomplete="new-password"
 					bind:value={vaultPassphrase}
 					placeholder="Passphrase for Argon2id vault lock"
-					class="flex-1 min-w-40 bg-surface-container-lowest border border-white/10 rounded-xl px-3 py-1.5 text-xs text-on-surface"
+					class="flex-1 min-w-40 bg-surface-container-lowest border border-white/10 rounded-lg px-3 py-1.5 text-xs text-on-surface"
 				/>
 				<button
-					type="button"
+					type="submit"
 					disabled={busy || !vaultPassphrase}
-					class="px-3 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-headline font-semibold cursor-pointer disabled:opacity-50"
-					onclick={() => handleLockModeChange('passphrase')}
+					class="px-3 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-headline font-semibold cursor-pointer disabled:opacity-50"
 				>
 					Lock with Passphrase
 				</button>
@@ -696,7 +712,7 @@
 					<button
 						type="button"
 						disabled={busy}
-						class="px-3 py-1.5 rounded-xl bg-surface-container-high text-xs font-headline text-on-surface cursor-pointer"
+						class="px-3 py-1.5 rounded-lg bg-surface-container-high text-xs font-headline text-on-surface cursor-pointer"
 						onclick={() => handleLockModeChange('passkey_prf')}
 					>
 						Lock with Passkey
@@ -706,13 +722,13 @@
 					<button
 						type="button"
 						disabled={busy}
-						class="px-3 py-1.5 rounded-xl text-xs text-error cursor-pointer"
+						class="px-3 py-1.5 rounded-lg text-xs text-error cursor-pointer"
 						onclick={() => handleLockModeChange('none')}
 					>
 						Disable Lock
 					</button>
 				{/if}
-			</div>
+			</form>
 		</div>
 	</section>
 </div>

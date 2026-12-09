@@ -169,11 +169,14 @@ export class CallStore {
 						shortAddr: short(peerAddr),
 						isLocal: false,
 						hasAudio: !!p?.audio,
-						hasVideo: !!(p?.video || p?.screen),
+						hasVideo: !!p?.video,
+						isScreen: !!p?.screen,
 						isSpeaking: existing?.isSpeaking ?? false,
 						videoKind: p?.screen ? 'screen' : 'cam',
 						audioStream: existing?.audioStream,
-						videoStream: existing?.videoStream,
+						camStream: existing?.camStream,
+						screenStream: existing?.screenStream,
+						videoStream: existing?.camStream || existing?.videoStream,
 						screenStartedAt
 					});
 				}
@@ -233,7 +236,13 @@ export class CallStore {
 
 		if (client) {
 			try {
-				client.setLocalMediaTracks({ audioTrack: null, videoTrack: null, videoKind: null });
+				client.setLocalMediaTracks({
+					audioTrack: null,
+					camTrack: null,
+					screenTrack: null,
+					videoTrack: null,
+					videoKind: null
+				});
 			} catch {}
 		}
 
@@ -263,10 +272,13 @@ export class CallStore {
 			shortAddr: 'You',
 			isLocal: true,
 			hasAudio: this.micEnabled,
-			hasVideo: this.camEnabled || this.screenSharing,
+			hasVideo: this.camEnabled,
+			isScreen: this.screenSharing,
 			isSpeaking: this.micEnabled ? (existing?.isSpeaking ?? false) : false,
 			videoKind: this.screenSharing ? 'screen' : 'cam',
 			audioStream: this.localStream || undefined,
+			camStream: this.camStream || undefined,
+			screenStream: this.screenStream || undefined,
 			videoStream: this.camStream || this.screenStream || undefined,
 			screenStartedAt: this.screenSharing ? this.localScreenStartedAt : undefined
 		});
@@ -293,23 +305,14 @@ export class CallStore {
 
 	private async syncVideoTrackToClient(client: any) {
 		if (!client) return;
-		if (this.screenSharing && this.screenStream) {
-			const scrTrack = this.screenStream.getVideoTracks()[0] || null;
-			await client.setLocalMediaTracks({
-				videoTrack: scrTrack,
-				videoKind: 'screen',
-				videoParams: this.screenVideoParams
-			});
-		} else if (this.camEnabled && this.camStream) {
-			const camTrack = this.camStream.getVideoTracks()[0] || null;
-			await client.setLocalMediaTracks({
-				videoTrack: camTrack,
-				videoKind: 'cam',
-				videoParams: this.camVideoParams
-			});
-		} else {
-			await client.setLocalMediaTracks({ videoTrack: null, videoKind: null, videoParams: null });
-		}
+		const camTrack = this.camEnabled && this.camStream ? this.camStream.getVideoTracks()[0] || null : null;
+		const screenTrack = this.screenSharing && this.screenStream ? this.screenStream.getVideoTracks()[0] || null : null;
+		await client.setLocalMediaTracks({
+			camTrack,
+			screenTrack,
+			camParams: this.camVideoParams,
+			screenParams: this.screenVideoParams
+		});
 		if (this.callScopeID) {
 			await client.updateCallOptions(this.callScopeID, this.currentCallOptions());
 		}
@@ -345,10 +348,11 @@ export class CallStore {
 		}
 
 		if (client && typeof client.updateVideoSenderParameters === 'function') {
+			if (this.camEnabled && this.camStream) {
+				await client.updateVideoSenderParameters(this.camVideoParams, 'video');
+			}
 			if (this.screenSharing && this.screenStream) {
-				await client.updateVideoSenderParameters(this.screenVideoParams);
-			} else if (this.camEnabled && this.camStream) {
-				await client.updateVideoSenderParameters(this.camVideoParams);
+				await client.updateVideoSenderParameters(this.screenVideoParams, 'screen');
 			}
 		}
 	}
@@ -738,11 +742,14 @@ export class CallStore {
 			shortAddr: existing?.shortAddr || short(peerAddr),
 			isLocal: false,
 			hasAudio: !!payload.audio,
-			hasVideo: !!(payload.video || payload.screen),
+			hasVideo: !!payload.video,
+			isScreen: !!payload.screen,
 			isSpeaking: payload.audio ? (existing?.isSpeaking ?? false) : false,
 			videoKind: payload.screen ? 'screen' : 'cam',
 			audioStream: existing?.audioStream,
-			videoStream: existing?.videoStream,
+			camStream: existing?.camStream,
+			screenStream: payload.screen ? existing?.screenStream : undefined,
+			videoStream: existing?.camStream || existing?.videoStream,
 			screenStartedAt
 		});
 	}
@@ -751,7 +758,7 @@ export class CallStore {
 		client: any,
 		scopeID: string,
 		peerAddr: string,
-		kind: string,
+		mediaKind: string,
 		track: MediaStreamTrack,
 		stream?: MediaStream
 	) {
@@ -766,20 +773,19 @@ export class CallStore {
 				? new window.MediaStream([track])
 				: stream;
 
-		const isVideoTrack = kind === 'video';
-		const audioStream = !isVideoTrack ? trackMediaStream || existing?.audioStream : existing?.audioStream;
-		const videoStream = isVideoTrack ? trackMediaStream || existing?.videoStream : existing?.videoStream;
+		const isScreenTrack = mediaKind === 'screen';
+		const isCamTrack = mediaKind === 'video';
+		const isAudioTrack = !isCamTrack && !isScreenTrack;
 
-		const hasAudio = presence ? !!presence.audio : (!isVideoTrack ? !track.muted : existing?.hasAudio ?? false);
-		const hasVideo = presence
-			? !!(presence.video || presence.screen)
-			: (isVideoTrack ? !track.muted : existing?.hasVideo ?? false);
+		const audioStream = isAudioTrack ? trackMediaStream || existing?.audioStream : existing?.audioStream;
+		const camStream = isCamTrack ? trackMediaStream || existing?.camStream : existing?.camStream;
+		const screenStream = isScreenTrack ? trackMediaStream || existing?.screenStream : existing?.screenStream;
 
-		const videoKind: 'cam' | 'screen' = presence?.screen
-			? 'screen'
-			: (existing?.videoKind || 'cam');
-		const screenStartedAt =
-			videoKind === 'screen' ? (existing?.screenStartedAt || Date.now()) : undefined;
+		const hasAudio = presence ? !!presence.audio : (isAudioTrack ? !track.muted : existing?.hasAudio ?? false);
+		const hasVideo = presence ? !!presence.video : (isCamTrack ? !track.muted : existing?.hasVideo ?? false);
+		const isScreen = presence ? !!presence.screen : (isScreenTrack ? !track.muted : existing?.isScreen ?? false);
+
+		const screenStartedAt = isScreen ? (existing?.screenStartedAt || Date.now()) : undefined;
 
 		this.callParticipants.set(peerAddr, {
 			peerAddr,
@@ -787,14 +793,17 @@ export class CallStore {
 			isLocal: false,
 			hasAudio,
 			hasVideo,
+			isScreen,
 			isSpeaking: existing?.isSpeaking ?? false,
-			videoKind,
+			videoKind: isScreen ? 'screen' : 'cam',
 			audioStream,
-			videoStream,
+			camStream,
+			screenStream,
+			videoStream: camStream || screenStream,
 			screenStartedAt
 		});
 
-		if (!isVideoTrack && audioStream) {
+		if (isAudioTrack && audioStream) {
 			this.setupSpeakingMeter(peerAddr, audioStream);
 		}
 	}

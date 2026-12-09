@@ -30,7 +30,7 @@ export class ChatStore {
 		}
 	}
 
-	ensureDMSession(peerAddr: string, roomID: string, roomKey?: string): SessionTab {
+	ensureDMSession(peerAddr: string, roomID: string, roomKey?: string, peerMasterPub?: string): SessionTab {
 		const existing = this.sessions.get(peerAddr);
 		if (!existing) {
 			const tab: SessionTab = {
@@ -38,6 +38,7 @@ export class ChatStore {
 				name: `DM: ${short(peerAddr)}`,
 				isDM: true,
 				peerAddr,
+				peerMasterPub: peerMasterPub || undefined,
 				roomID,
 				roomKey,
 				unreadCount: 0
@@ -52,6 +53,7 @@ export class ChatStore {
 		const next: SessionTab = {
 			...existing,
 			peerAddr: existing.peerAddr || peerAddr,
+			peerMasterPub: peerMasterPub || existing.peerMasterPub,
 			roomID: roomID || existing.roomID,
 			roomKey: roomKey || existing.roomKey
 		};

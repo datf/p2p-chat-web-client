@@ -91,13 +91,27 @@
 		}
 	}
 
+	let scrollCheckRaf: number | null = null;
+
 	function handleMessagesScroll() {
 		cancelLongPress();
-		if (!messagesContainer) return;
-		const near = isNearBottom(messagesContainer);
-		pinnedToBottom = near;
-		if (near && unreadBelowCount > 0) {
-			unreadBelowCount = 0;
+		if (!messagesContainer || scrollCheckRaf !== null) return;
+		if (typeof requestAnimationFrame === 'function') {
+			scrollCheckRaf = requestAnimationFrame(() => {
+				scrollCheckRaf = null;
+				if (!messagesContainer) return;
+				const near = isNearBottom(messagesContainer);
+				pinnedToBottom = near;
+				if (near && unreadBelowCount > 0) {
+					unreadBelowCount = 0;
+				}
+			});
+		} else {
+			const near = isNearBottom(messagesContainer);
+			pinnedToBottom = near;
+			if (near && unreadBelowCount > 0) {
+				unreadBelowCount = 0;
+			}
 		}
 	}
 
@@ -445,7 +459,7 @@
 			{@const authorAvatar = authorProf?.avatar_hash ? cotilla.account.getAvatarUrl(authorProf.avatar_hash) : undefined}
 			{@const authorName = item.mine ? (cotilla.account.localDisplayName || 'You') : (authorProf?.display_name || item.shortAuthor)}
 			{@const authorClaimed = item.mine ? cotilla.account.isClaimed : Boolean(authorProf?.master_pub)}
-			<div class="group flex flex-col items-start gap-1 max-w-full shrink-0">
+			<div class="group flex flex-col items-start gap-1 w-full max-w-full shrink-0">
 				<div class="flex items-center gap-2 px-1 text-xs text-on-surface-variant">
 					{#if authorAvatar}
 						<img src={authorAvatar} alt={authorName} class="w-4 h-4 rounded-full object-cover" />
@@ -454,10 +468,10 @@
 						{authorName}
 					</span>
 					{#if authorClaimed}
-						<span class="px-1.5 py-0.2 rounded-full text-[9px] font-code bg-emerald-500/15 text-emerald-300">Claimed</span>
+						<span class="px-1.5 py-0.2 rounded-md text-[9px] font-code bg-emerald-500/15 text-emerald-300">Claimed</span>
 					{/if}
 					{#if item.type === 'attachment'}
-						<span class="px-2 py-0.5 rounded-full text-[10px] font-code {item.isOffer ? 'bg-surface-container-highest text-secondary' : 'bg-primary/10 text-primary border border-primary/20'}">
+						<span class="px-2 py-0.5 rounded-md text-[10px] font-code {item.isOffer ? 'bg-surface-container-highest text-secondary' : 'bg-primary/10 text-primary border border-primary/20'}">
 							{item.isOffer ? 'Available' : 'SHA-256 Verified'}
 						</span>
 					{/if}
@@ -508,7 +522,7 @@
 							</div>
 						</div>
 					{:else}
-						<div class="flex items-start gap-1.5 max-w-full">
+						<div class="flex items-start gap-1.5 w-full max-w-full">
 							<!-- svelte-ignore a11y_no_static_element_interactions -->
 							<div
 								oncontextmenu={(e) => openMessageMenu(item, e)}
@@ -517,7 +531,7 @@
 								onpointerup={cancelLongPress}
 								onpointercancel={cancelLongPress}
 								onpointerleave={cancelLongPress}
-								class="px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl rounded-tl-sm w-fit max-w-[96%] sm:max-w-[80%] md:max-w-[70%] break-words whitespace-pre-wrap text-sm leading-relaxed shadow-sm [-webkit-touch-callout:none] {item.mine
+								class="px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl rounded-tl-sm w-fit max-w-[90%] sm:max-w-[80%] md:max-w-[72%] break-words whitespace-pre-wrap text-sm leading-relaxed shadow-sm [-webkit-touch-callout:none] {item.mine
 									? 'bg-surface-container-high text-on-surface border-t border-r border-b border-white/5 border-l-4 border-l-primary'
 									: 'bg-surface-container-low text-on-surface border border-white/5'}"
 							>

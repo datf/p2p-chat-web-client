@@ -626,7 +626,7 @@ async function main() {
 		assert.deepEqual(carolState.videoStream.getTracks().map((t) => t.kind), ['video']);
 		assert.equal(carolState?.hasVideo, false, 'Idle video transceiver without presence.video must NOT show video');
 
-		// Carol starts screen share + Dan joins with cam
+		// Carol starts screen share (cam off) + Dan joins with cam
 		mockWasm.hooks.onCallPresence(
 			cotilla.roomID,
 			false,
@@ -639,13 +639,28 @@ async function main() {
 			scopeID: cotilla.roomID,
 			peerAddr: carol,
 			kind: 'video',
+			mediaKind: 'screen',
 			track: carolScreenTrack,
-			stream: new MockMediaStream([carolAudioTrack, carolScreenTrack])
+			stream: new MockMediaStream([carolScreenTrack])
 		});
 		carolState = cotilla.callParticipants.get(carol);
-		assert.equal(carolState?.hasVideo, true);
+		assert.equal(carolState?.hasVideo, false);
+		assert.equal(carolState?.isScreen, true);
 		assert.equal(carolState?.videoKind, 'screen');
-		assert.ok(carolState?.videoStream);
+		assert.ok(carolState?.screenStream);
+
+		// Carol turns cam ON while still screen sharing -> both camStream and screenStream active simultaneously
+		mockWasm.hooks.onCallPresence(
+			cotilla.roomID,
+			false,
+			carol,
+			JSON.stringify({ audio: true, video: true, screen: true })
+		);
+		carolState = cotilla.callParticipants.get(carol);
+		assert.equal(carolState?.hasVideo, true);
+		assert.equal(carolState?.isScreen, true);
+		assert.ok(carolState?.camStream);
+		assert.ok(carolState?.screenStream);
 
 		mockWasm.hooks.onCallPresence(
 			cotilla.roomID,
@@ -703,7 +718,8 @@ async function main() {
 		await cotilla.toggleScreenShare();
 		assert.equal(cotilla.screenSharing, true);
 		assert.equal(cotilla.camEnabled, true, 'Local camera state remains active alongside screen share');
-		assert.equal(cotilla.client._localVideoKind, 'screen', 'Outgoing video sender switches to screen track');
+		assert.ok(cotilla.client._localCamTrack, 'Outgoing cam track remains active alongside screen share');
+		assert.ok(cotilla.client._localScreenTrack, 'Outgoing screen track is active simultaneously');
 
 		mockWasm.hooks.onSFrameKeysUpdated(cotilla.roomID, false, { epoch: 42 });
 		assert.equal(cotilla.callEpoch, 42);
@@ -712,7 +728,8 @@ async function main() {
 		cotilla.screenStream.getVideoTracks()[0].onended?.();
 		await new Promise((r) => setTimeout(r, 20));
 		assert.equal(cotilla.screenSharing, false);
-		assert.equal(cotilla.client._localVideoKind, 'cam', 'Outgoing video sender reverts to active camera track');
+		assert.equal(cotilla.client._localScreenTrack, null, 'Outgoing screen track cleared on stop');
+		assert.ok(cotilla.client._localCamTrack, 'Outgoing camera track remains active');
 		console.log('  ✓ 3+ peer secondary WebRTC calls, presence/track decoupling & device toggles verified');
 
 		// 6. Group -> DM call switch & Eviction isolation
