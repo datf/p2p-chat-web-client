@@ -84,11 +84,12 @@ console.log('Testing callViews.ts...');
 			shortAddr: 'Charlie',
 			isLocal: false,
 			hasAudio: true,
-			hasVideo: true,
+			hasVideo: false,
+			isScreen: true,
 			isSpeaking: true,
 			videoKind: 'screen',
 			screenStartedAt: 1000,
-			videoStream: {},
+			screenStream: { id: 'charlie-screen' },
 			audioStream: {}
 		},
 		{
@@ -97,15 +98,17 @@ console.log('Testing callViews.ts...');
 			isLocal: false,
 			hasAudio: true,
 			hasVideo: true,
+			isScreen: true,
 			isSpeaking: false,
 			videoKind: 'screen',
 			screenStartedAt: 2000,
-			videoStream: {}
+			camStream: { id: 'bob-cam' },
+			screenStream: { id: 'bob-screen' }
 		}
 	];
 
 	const views = buildCallViews(participants);
-	// Charlie and Bob have both screen and avatar
+	// Charlie and Bob have both screen and participant tiles
 	const sorted = sortCallViews(views);
 
 	// First: Charlie's screen (started at 1000)
@@ -121,13 +124,23 @@ console.log('Testing callViews.ts...');
 	const expectedTitles = [...nonSpeakingTitles].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
 	assert.deepEqual(nonSpeakingTitles, expectedTitles);
 	assert.equal(sorted[0].stream, sorted.find((v) => v.id === 'screen:addr_charlie').stream);
-	assert.ok(sorted[0].stream, 'Screen tile retains videoStream');
+	assert.ok(sorted[0].stream, 'Screen tile retains screenStream');
 	assert.equal(
 		sorted.find((v) => v.id === 'cam:addr_charlie').stream,
 		undefined,
-		'Participant tile keeps avatar when sharing screen with separate audioStream'
+		'Participant tile keeps avatar when sharing screen with cam off'
 	);
-	console.log('  ✓ 3+ peers: screens FIFO first, speaking next, alphabetical order verified');
+	assert.equal(
+		sorted.find((v) => v.id === 'cam:addr_bob').stream.id,
+		'bob-cam',
+		'Participant tile retains camStream when sharing both cam and screen'
+	);
+	assert.equal(
+		sorted.find((v) => v.id === 'screen:addr_bob').stream.id,
+		'bob-screen',
+		'Screen tile retains distinct screenStream when sharing both cam and screen'
+	);
+	console.log('  ✓ 3+ peers: screens FIFO first, speaking next, dual cam+screen & alphabetical order verified');
 }
 
 // 4. Pinning & Unpinning
