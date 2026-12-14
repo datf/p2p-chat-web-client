@@ -99,10 +99,18 @@
 					? 'scale-105 glow-speaking ring-2 ring-primary'
 					: 'border border-white/10'}"
 			>
-				<Icon
-					name={view.isLocal ? 'person' : 'graphic_eq'}
-					class="{compact ? 'text-xl' : 'text-3xl'} text-primary font-bold"
-				/>
+				{#if view.avatarUrl}
+					<img
+						src={view.avatarUrl}
+						alt={view.title}
+						class="w-full h-full rounded-full object-cover"
+					/>
+				{:else}
+					<Icon
+						name={view.isLocal ? 'person' : 'graphic_eq'}
+						class="{compact ? 'text-xl' : 'text-3xl'} text-primary font-bold"
+					/>
+				{/if}
 				{#if view.isSpeaking}
 					<span class="absolute -top-1 -right-1 flex h-3.5 w-3.5">
 						<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
@@ -188,6 +196,9 @@
 {#if onclick}
 	<button
 		type="button"
+		data-tile-id={view.id}
+		data-tile-kind={view.kind}
+		data-peer-addr={view.peerAddr}
 		{onclick}
 		oncontextmenu={handleContextMenu}
 		onpointerdown={handlePointerDown}
@@ -199,6 +210,9 @@
 	</button>
 {:else}
 	<div
+		data-tile-id={view.id}
+		data-tile-kind={view.kind}
+		data-peer-addr={view.peerAddr}
 		class={containerClasses}
 		oncontextmenu={handleContextMenu}
 		onpointerdown={handlePointerDown}

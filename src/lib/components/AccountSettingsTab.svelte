@@ -214,16 +214,16 @@
 			if (scanVideoEl) {
 				scanVideoEl.srcObject = stream;
 				await scanVideoEl.play();
-				let cancelled = false;
+				const ac = new AbortController();
 				scanCancel = () => {
-					cancelled = true;
+					ac.abort();
 					stream.getTracks().forEach((t) => t.stop());
 					scanningCamera = false;
 				};
-				const code = await scanQRCodeFromVideo(scanVideoEl);
+				const code = await scanQRCodeFromVideo(scanVideoEl, { signal: ac.signal, intervalMs: 150 });
 				stream.getTracks().forEach((t) => t.stop());
 				scanningCamera = false;
-				if (!cancelled && code) {
+				if (!ac.signal.aborted && code) {
 					joinPairUri = code;
 					notifications.notifySuccess('QR code scanned.');
 				}
@@ -266,7 +266,7 @@
 							{displayName || (cotilla.account.isClaimed ? 'Claimed Account' : 'Ephemeral Session')}
 						</span>
 						<span
-							class="px-2 py-0.5 rounded-full text-[10px] font-code {cotilla.account.isClaimed
+							class="px-2 py-0.5 rounded-md text-[10px] font-code {cotilla.account.isClaimed
 								? 'bg-emerald-500/15 text-emerald-300'
 								: 'bg-surface-container-high text-on-surface-variant'}"
 						>
@@ -294,7 +294,7 @@
 				<button
 					type="button"
 					disabled={busy}
-					class="px-4 py-2 rounded-full bg-primary text-on-primary hover:bg-primary-fixed text-xs font-headline font-semibold cursor-pointer disabled:opacity-50"
+					class="px-4 py-2 rounded-lg bg-primary text-on-primary hover:bg-primary-fixed text-xs font-headline font-semibold cursor-pointer disabled:opacity-50"
 					onclick={handleClaimAccount}
 				>
 					Claim Account
@@ -389,7 +389,7 @@
 			<div class="flex items-center gap-2">
 				<span class="font-headline text-sm font-semibold text-on-surface">Multi-Device Sync &amp; Pairing</span>
 				{#if cotilla.account.isClaimed}
-					<span class="px-2 py-0.5 rounded-full text-[10px] font-code bg-primary/15 text-primary">
+					<span class="px-2 py-0.5 rounded-md text-[10px] font-code bg-primary/15 text-primary">
 						{cotilla.account.syncStatus}
 					</span>
 				{/if}

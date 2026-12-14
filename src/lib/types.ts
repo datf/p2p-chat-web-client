@@ -80,6 +80,8 @@ export type TimelineItem = ChatMessage | AttachmentItem;
 export interface CallParticipant {
 	peerAddr: string;
 	shortAddr: string;
+	displayName?: string;
+	avatarUrl?: string;
 	isLocal: boolean;
 	hasAudio: boolean;
 	hasVideo: boolean;
@@ -97,6 +99,7 @@ export interface CallView {
 	id: string; // "cam:<peerAddr>" or "screen:<peerAddr>"
 	peerAddr: string;
 	title: string;
+	avatarUrl?: string;
 	kind: 'participant' | 'screen';
 	isLocal: boolean;
 	hasAudio: boolean;

@@ -748,7 +748,7 @@ export class CallStore {
 			videoKind: payload.screen ? 'screen' : 'cam',
 			audioStream: existing?.audioStream,
 			camStream: existing?.camStream,
-			screenStream: payload.screen ? existing?.screenStream : undefined,
+			screenStream: existing?.screenStream,
 			videoStream: existing?.camStream || existing?.videoStream,
 			screenStartedAt
 		});

@@ -796,6 +796,43 @@ async function main() {
 		await cotilla.joinGroupCall();
 		assert.equal(cotilla.callIsDM, true, 'Group call join must be blocked while evicted without breaking DM call');
 
+		// [C2 + H9] Remote screen stop -> restart must preserve screenStream and never substitute camStream!
+		{
+			const scope = cotilla.callScopeID;
+			const camTrack = new MockTrack('video', 'bob-cam-track');
+			const scrTrack = new MockTrack('video', 'bob-scr-track');
+			const camMS = new MockMediaStream([camTrack]);
+			const scrMS = new MockMediaStream([scrTrack]);
+			cotilla.calls.handleRemotePresence(cotilla.me?.address, scope, bob, { action: 'update', audio: true, video: true, screen: true });
+			cotilla.calls.handleRemoteTrack(cotilla.client, scope, bob, 'video', camTrack, camMS);
+			cotilla.calls.handleRemoteTrack(cotilla.client, scope, bob, 'screen', scrTrack, scrMS);
+			let pBob = cotilla.callParticipants.get(bob);
+			assert.ok(pBob?.camStream && pBob?.screenStream, 'both camStream and screenStream must be tracked');
+			const originalScrStream = pBob.screenStream;
+
+			// Stop remote screen share (no renegotiation), then restart it
+			cotilla.calls.handleRemotePresence(cotilla.me?.address, scope, bob, { action: 'update', audio: true, video: true, screen: false });
+			pBob = cotilla.callParticipants.get(bob);
+			assert.equal(pBob?.isScreen, false);
+			assert.equal(pBob?.screenStream, originalScrStream, 'C2: screenStream must be preserved when screen stops');
+
+			cotilla.calls.handleRemotePresence(cotilla.me?.address, scope, bob, { action: 'update', audio: true, video: true, screen: true });
+			pBob = cotilla.callParticipants.get(bob);
+			assert.equal(pBob?.isScreen, true);
+			assert.equal(pBob?.screenStream, originalScrStream, 'C2: screenStream must survive stop -> restart');
+
+			const { buildCallViews } = await server.ssrLoadModule('/src/lib/callViews.ts');
+			const views = buildCallViews([{ ...pBob, displayName: 'Bob Display', avatarUrl: 'blob:bob' }]);
+			assert.equal(views.length, 2, 'must produce distinct cam and screen views');
+			const camV = views.find((v) => v.id === `cam:${bob}`);
+			const scrV = views.find((v) => v.id === `screen:${bob}`);
+			assert.equal(camV?.title, 'Bob Display');
+			assert.equal(camV?.avatarUrl, 'blob:bob');
+			assert.equal(scrV?.title, "Bob Display's Screen");
+			assert.equal(scrV?.stream, originalScrStream, 'screen view must bind strictly to screenStream');
+			assert.notEqual(scrV?.stream, camV?.stream, 'screen view must never substitute camStream');
+		}
+
 		// Full sessionLeft reset + hashchange + destroy
 		cotilla.leaveRoom();
 		assert.equal(cotilla.inRoom, false);

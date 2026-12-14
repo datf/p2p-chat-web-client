@@ -130,7 +130,10 @@ export class AccountStore {
 		this.accounts = list;
 		const activeId = this.vaultPayload.active_account_id || '';
 		this.activeAccount = activeId ? this.vaultPayload.accounts[activeId] || null : null;
-		if (this.activeAccount?.profile) {
+		if (!this.activeAccount) {
+			this.localDisplayName = '';
+			this.localStatus = '';
+		} else if (this.activeAccount.profile) {
 			this.localDisplayName = this.activeAccount.profile.display_name || '';
 			this.localStatus = this.activeAccount.profile.status || '';
 			const avHash = this.activeAccount.profile.avatar_hash;
@@ -237,6 +240,7 @@ export class AccountStore {
 		});
 
 		wasm.setOnAvatarReady?.((hash: string, mime: string, bytes: Uint8Array) => {
+			this.inFlightAvatars.delete(hash);
 			this.installAvatarObjectUrl(hash, mime, bytes);
 			this.profilesVersion++;
 			void putCachedAvatar(hash, mime, bytes);
@@ -269,21 +273,36 @@ export class AccountStore {
 			try {
 				const acct = JSON.parse(acctJson) as StoredAccount;
 				this.syncStatus = 'synced';
-				void this.upsertStoredAccount(acct, this.activeAccount?.master_pub === acct.master_pub);
+				void this.upsertStoredAccount(acct, this.activeAccount?.master_pub === acct.master_pub).then(() => {
+					this.onAccountSyncUpdateCb?.(acct);
+				});
 			} catch {}
 		});
 	}
 
+	private onAccountSyncUpdateCb: ((acct: StoredAccount) => void) | null = null;
+	private inFlightAvatars = new Map<string, number>();
+
+	setOnAccountSyncUpdate(cb: (acct: StoredAccount) => void) {
+		this.onAccountSyncUpdateCb = cb;
+	}
+
 	async ensureAvatarLoaded(roomID: string, hash: string): Promise<void> {
 		if (!hash || this.avatarsByHash.has(hash)) return;
+		const now = Date.now();
+		const lastReq = this.inFlightAvatars.get(hash);
+		if (lastReq && now - lastReq < 15_000) return;
+		this.inFlightAvatars.set(hash, now);
 		const cached = await getCachedAvatar(hash);
 		if (cached) {
+			this.inFlightAvatars.delete(hash);
 			this.installAvatarObjectUrl(hash, cached.mime, cached.bytes);
 			return;
 		}
 		const wasm = (globalThis as any).cotilla;
 		const mem = wasm?.getAvatar?.(hash);
 		if (mem?.data) {
+			this.inFlightAvatars.delete(hash);
 			this.installAvatarObjectUrl(hash, mem.mime, mem.data);
 			return;
 		}
@@ -306,9 +325,12 @@ export class AccountStore {
 
 	resetOnSwitch() {
 		this.revokeAllAvatarUrls();
+		this.inFlightAvatars.clear();
 		this.profilesByKey.clear();
 		this.groupPropsByRoom.clear();
 		this.savedRoomStatuses.clear();
+		this.localDisplayName = '';
+		this.localStatus = '';
 		this.pendingPairingRequest = null;
 		this.syncStatus = 'idle';
 	}

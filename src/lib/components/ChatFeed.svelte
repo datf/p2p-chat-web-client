@@ -49,6 +49,12 @@
 		}
 	);
 
+	let activeDMProfile = $derived(
+		activeSession.isDM
+			? cotilla.resolvePeerProfile(activeSession.peerAddr, activeSession.peerMasterPub, activeSession.roomID)
+			: null
+	);
+
 	let messageList = $derived(cotilla.messages.get(cotilla.activeSessionId) || []);
 	let composerLocked = $derived(cotilla.isEvicted && !activeSession.isDM);
 	let canAttachFiles = $derived(!activeSession.isDM && !composerLocked);
@@ -92,6 +98,25 @@
 	}
 
 	let scrollCheckRaf: number | null = null;
+	let resizeRaf: number | null = null;
+
+	$effect(() => {
+		return () => {
+			if (scrollCheckRaf !== null && typeof cancelAnimationFrame === 'function') {
+				cancelAnimationFrame(scrollCheckRaf);
+				scrollCheckRaf = null;
+			}
+			if (scrollFrameId !== null && typeof cancelAnimationFrame === 'function') {
+				cancelAnimationFrame(scrollFrameId);
+				scrollFrameId = null;
+			}
+			if (resizeRaf !== null && typeof cancelAnimationFrame === 'function') {
+				cancelAnimationFrame(resizeRaf);
+				resizeRaf = null;
+			}
+			cancelLongPress();
+		};
+	});
 
 	function handleMessagesScroll() {
 		cancelLongPress();
@@ -184,8 +209,17 @@
 		if (typeof CSS !== 'undefined' && CSS.supports && CSS.supports('field-sizing', 'content')) {
 			return;
 		}
-		el.style.height = 'auto';
-		el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
+		const run = () => {
+			resizeRaf = null;
+			el.style.height = 'auto';
+			el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
+		};
+		if (typeof requestAnimationFrame === 'function') {
+			if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
+			resizeRaf = requestAnimationFrame(run);
+		} else {
+			run();
+		}
 	}
 
 	function resizeComposer() {
@@ -387,11 +421,17 @@
 			<div class="flex items-center gap-2 sm:gap-3 min-w-0">
 				<SidebarToggleButton />
 				<div class="flex items-center gap-1.5 text-on-surface min-w-0">
-					<span class="font-headline text-lg text-primary font-bold shrink-0">
-						{activeSession.isDM ? '@' : '#'}
-					</span>
+					{#if activeSession.isDM && activeDMProfile?.avatarUrl}
+						<img src={activeDMProfile.avatarUrl} alt={activeDMProfile.displayName} class="w-5 h-5 rounded-full object-cover shrink-0" />
+					{:else}
+						<span class="font-headline text-lg text-primary font-bold shrink-0">
+							{activeSession.isDM ? '@' : '#'}
+						</span>
+					{/if}
 					<span class="font-headline text-base font-semibold tracking-tight truncate">
-						{activeSession.isDM ? activeSession.name : cotilla.activeRoomProps?.name || activeSession.name}
+						{activeSession.isDM
+							? activeDMProfile?.displayName || activeSession.name
+							: cotilla.activeRoomProps?.name || activeSession.name}
 					</span>
 				</div>
 				<div class="h-4 w-px bg-surface-variant hidden md:block"></div>
@@ -406,7 +446,7 @@
 				{#if isActiveDMCall || isActiveGroupCall}
 					<button
 						type="button"
-						class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary/15 text-primary border border-primary/30 hover:bg-primary/25 transition-all font-headline text-xs font-semibold cursor-pointer active:scale-95"
+						class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/15 text-primary border border-primary/30 hover:bg-primary/25 transition-all font-headline text-xs font-semibold cursor-pointer active:scale-95"
 						onclick={() => (ui.showCallStage = true)}
 					>
 						<Icon name="graphic_eq" class="text-[16px] animate-pulse" />
@@ -415,7 +455,7 @@
 				{:else if activeSession.isDM}
 					<button
 						type="button"
-						class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary text-on-primary hover:bg-primary-fixed transition-all font-headline text-xs font-semibold shadow-sm cursor-pointer active:scale-95"
+						class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-on-primary hover:bg-primary-fixed transition-all font-headline text-xs font-semibold shadow-sm cursor-pointer active:scale-95"
 						onclick={() => cotilla.joinDMCall(activeSession.id)}
 					>
 						<Icon name="call" class="text-[16px]" />
@@ -439,7 +479,7 @@
 	<div
 		bind:this={messagesContainer}
 		onscroll={handleMessagesScroll}
-		class="flex-1 min-h-0 overflow-y-auto overscroll-y-contain [overflow-anchor:none] px-3 sm:px-4 py-2.5 sm:py-3 flex flex-col gap-3 relative"
+		class="flex-1 min-h-0 overflow-y-auto overscroll-y-contain [overflow-anchor:none] [contain:content] px-3 sm:px-4 py-2.5 sm:py-3 flex flex-col gap-3 relative"
 	>
 		<!-- Ephemeral End-to-End Encryption Notice (first message in chat) -->
 		<div class="flex flex-col items-start gap-1 max-w-full shrink-0">
@@ -455,11 +495,22 @@
 		</div>
 
 		{#each messageList as item (item.id)}
-			{@const authorProf = item.mine ? cotilla.account.activeAccount?.profile : cotilla.account.getProfile(item.author)}
-			{@const authorAvatar = authorProf?.avatar_hash ? cotilla.account.getAvatarUrl(authorProf.avatar_hash) : undefined}
-			{@const authorName = item.mine ? (cotilla.account.localDisplayName || 'You') : (authorProf?.display_name || item.shortAuthor)}
-			{@const authorClaimed = item.mine ? cotilla.account.isClaimed : Boolean(authorProf?.master_pub)}
-			<div class="group flex flex-col items-start gap-1 w-full max-w-full shrink-0">
+			{@const resolvedAuthor = item.mine
+				? null
+				: cotilla.resolvePeerProfile(
+						item.author,
+						activeSession.isDM ? activeSession.peerMasterPub : undefined,
+						activeSession.roomID || cotilla.roomID || undefined
+					)}
+			{@const authorAvatar = item.mine ? cotilla.myAvatarUrl || undefined : resolvedAuthor?.avatarUrl}
+			{@const authorName = item.mine ? cotilla.myDisplayName || 'You' : resolvedAuthor?.displayName || item.shortAuthor}
+			{@const authorClaimed = item.mine ? cotilla.account.isClaimed : Boolean(resolvedAuthor?.isClaimed)}
+			<div
+				data-msg-id={item.id}
+				data-msg-author={item.author}
+				data-author-name={authorName}
+				class="group flex flex-col items-start gap-1 w-full max-w-full shrink-0"
+			>
 				<div class="flex items-center gap-2 px-1 text-xs text-on-surface-variant">
 					{#if authorAvatar}
 						<img src={authorAvatar} alt={authorName} class="w-4 h-4 rounded-full object-cover" />
@@ -587,7 +638,7 @@
 							{#if item.isOffer && !item.mine && item.progress === 0}
 								<button
 									type="button"
-									class="px-3.5 py-1.5 rounded-full bg-primary hover:bg-primary-fixed text-on-primary font-headline text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
+									class="px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary-fixed text-on-primary font-headline text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
 									onclick={() => cotilla.startDownloadAttachment(item.fileID)}
 								>
 									<Icon name="download" class="text-[16px]" />
@@ -597,7 +648,7 @@
 								<a
 									href={item.blobUrl}
 									download={item.name}
-									class="px-3.5 py-1.5 rounded-full bg-surface-container-highest hover:bg-surface-bright text-primary font-headline text-xs font-semibold flex items-center gap-1.5 border border-primary/30 transition-all active:scale-95"
+									class="px-3.5 py-1.5 rounded-lg bg-surface-container-highest hover:bg-surface-bright text-primary font-headline text-xs font-semibold flex items-center gap-1.5 border border-primary/30 transition-all active:scale-95"
 								>
 									<Icon name="save_alt" class="text-[16px]" />
 									<span>Save File</span>
@@ -613,7 +664,7 @@
 	{#if !pinnedToBottom && unreadBelowCount > 0}
 		<button
 			type="button"
-			class="absolute bottom-20 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary text-on-primary font-headline text-xs font-semibold shadow-lg hover:bg-primary-fixed transition-all cursor-pointer active:scale-95"
+			class="absolute bottom-20 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-on-primary font-headline text-xs font-semibold shadow-lg hover:bg-primary-fixed transition-all cursor-pointer active:scale-95"
 			onclick={scrollToBottomNow}
 		>
 			<Icon name="arrow_downward" class="text-[15px]" />
@@ -688,7 +739,7 @@
 				placeholder={composerLocked
 					? '🚫 Evicted from group channel'
 					: activeSession.isDM
-						? `Send private message to @${activeSession.name.replace('DM: ', '')}...`
+						? `Send private message to @${activeDMProfile?.displayName || activeSession.name.replace('DM: ', '')}...`
 						: 'Type an encrypted message... (Shift+Enter for new line)'}
 				class="flex-1 min-w-0 h-auto min-h-10 max-h-32 px-4 py-2.5 rounded-xl bg-surface-container text-xs font-body text-on-surface placeholder:text-outline border border-white/5 focus:outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/60 transition-all disabled:opacity-50 resize-none overflow-y-auto leading-relaxed [field-sizing:content]"
 			></textarea>

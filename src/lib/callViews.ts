@@ -13,7 +13,8 @@ export function buildCallViews(
 			views.push({
 				id: `cam:${p.peerAddr}`,
 				peerAddr: p.peerAddr,
-				title: 'You',
+				title: p.displayName || 'You',
+				avatarUrl: p.avatarUrl,
 				kind: 'participant',
 				isLocal: true,
 				hasAudio: p.hasAudio,
@@ -38,15 +39,17 @@ export function buildCallViews(
 			}
 		} else {
 			// Remote participant: emit separate cam and screen tiles symmetrically with local.
-			const isSharingScreen = Boolean(p.isScreen || p.videoKind === 'screen');
-			const camStream = p.camStream ?? (p.videoKind !== 'screen' ? p.videoStream : undefined);
-			const screenStream = p.screenStream ?? (p.videoKind === 'screen' ? p.videoStream : undefined);
+			const isSharingScreen = Boolean(p.isScreen);
+			const camStream = p.camStream;
+			const screenStream = p.screenStream;
 			const camHasVideo = Boolean(p.hasVideo && camStream);
+			const displayTitle = p.displayName || p.shortAddr;
 
 			views.push({
 				id: `cam:${p.peerAddr}`,
 				peerAddr: p.peerAddr,
-				title: p.shortAddr,
+				title: displayTitle,
+				avatarUrl: p.avatarUrl,
 				kind: 'participant',
 				isLocal: false,
 				hasAudio: p.hasAudio,
@@ -59,7 +62,7 @@ export function buildCallViews(
 				views.push({
 					id: `screen:${p.peerAddr}`,
 					peerAddr: p.peerAddr,
-					title: `${p.shortAddr}'s Screen`,
+					title: `${displayTitle}'s Screen`,
 					kind: 'screen',
 					isLocal: false,
 					hasAudio: false,

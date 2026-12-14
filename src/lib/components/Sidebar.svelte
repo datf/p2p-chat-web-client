@@ -78,7 +78,7 @@
 					<Icon name="close" class="text-[18px]" />
 				</button>
 				{#if cotilla.roomID}
-					<div class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-highest text-on-surface font-code text-xs border border-white/5">
+					<div class="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container-highest text-on-surface font-code text-xs border border-white/5">
 						<span class="text-primary font-bold">#</span>
 						<span>{short(cotilla.roomID)}</span>
 					</div>
@@ -156,7 +156,7 @@
 					<span class="font-headline text-xs truncate">Group Call</span>
 				</div>
 				{#if cotilla.callJoined && !cotilla.callIsDM}
-					<span class="px-1.5 py-0.5 rounded-full bg-primary/20 text-primary font-code text-[10px]">
+					<span class="px-1.5 py-0.5 rounded-md bg-primary/20 text-primary font-code text-[10px]">
 						LIVE
 					</span>
 				{/if}
@@ -192,7 +192,7 @@
 						{#if inThisDMCall}
 							<button
 								type="button"
-								class="px-1.5 py-0.5 rounded-full bg-primary/20 text-primary font-code text-[10px] cursor-pointer"
+								class="px-1.5 py-0.5 rounded-md bg-primary/20 text-primary font-code text-[10px] cursor-pointer"
 								onclick={(e) => {
 									e.stopPropagation();
 									cotilla.switchSession(sess.id);
@@ -277,10 +277,14 @@
 			{#if cotilla.me}
 				<li class="flex items-center justify-between px-3 py-2 rounded-xl bg-surface-container/40">
 					<div class="flex items-center gap-2.5 min-w-0">
-						<Avatar isLocal={true} size="sm" showStatus={true} isDirect={true} />
+						{#if cotilla.myAvatarUrl}
+							<img src={cotilla.myAvatarUrl} alt={cotilla.myDisplayName} class="w-8 h-8 rounded-full object-cover border border-white/10 shrink-0" />
+						{:else}
+							<Avatar isLocal={true} size="sm" showStatus={true} isDirect={true} />
+						{/if}
 						<div class="flex flex-col min-w-0">
 							<span class="font-headline text-xs font-semibold text-on-surface truncate">
-								{cotilla.account.localDisplayName || short(cotilla.me.address)} (You)
+								{cotilla.myDisplayName} (You)
 							</span>
 							<span class="font-code text-[10px] text-primary">
 								{cotilla.account.isClaimed ? 'Claimed' : 'Ephemeral'}
@@ -308,7 +312,7 @@
 								<span class="font-headline text-xs font-semibold text-on-surface truncate">
 									{peer.displayName}
 								</span>
-								<span class="px-1.5 py-0.2 rounded-full text-[9px] font-code shrink-0 {peer.isClaimed ? 'bg-emerald-500/15 text-emerald-300' : 'bg-surface-container-highest text-outline'}">
+								<span class="px-1.5 py-0.2 rounded-md text-[9px] font-code shrink-0 {peer.isClaimed ? 'bg-emerald-500/15 text-emerald-300' : 'bg-surface-container-highest text-outline'}">
 									{peer.isClaimed ? 'Claimed' : 'Ephemeral'}
 								</span>
 								{#if peer.deviceCount > 1}

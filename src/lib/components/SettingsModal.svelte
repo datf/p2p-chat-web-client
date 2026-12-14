@@ -423,7 +423,7 @@
 							</div>
 							<button
 								type="button"
-								class="px-4 py-1.5 rounded-full text-xs font-headline font-semibold transition-all cursor-pointer {micTesting
+								class="px-4 py-1.5 rounded-lg text-xs font-headline font-semibold transition-all cursor-pointer {micTesting
 									? 'bg-error text-on-error'
 									: 'bg-primary text-on-primary hover:bg-primary-fixed'}"
 								onclick={toggleMicTest}
@@ -472,7 +472,7 @@
 							<div class="flex items-center justify-between gap-2 pt-1 text-xs">
 								<span class="font-body text-on-surface-variant truncate">{activeAudioSummary}</span>
 								<span
-									class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-code text-[11px] shrink-0 {activeAudioStatus.state === 'error'
+									class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-code text-[11px] shrink-0 {activeAudioStatus.state === 'error'
 										? 'bg-error/15 text-error'
 										: activeAudioStatus.overloadWarning || activeAudioStatus.state === 'fallback'
 											? 'bg-amber-500/15 text-amber-300'
@@ -519,7 +519,7 @@
 									<div class="flex items-center gap-2 flex-wrap">
 										<span class="font-headline text-sm font-semibold text-on-surface">{opt.label}</span>
 										{#if opt.badge}
-											<span class="px-2 py-0.5 rounded-full bg-surface-container-high text-[10px] font-code text-on-surface-variant">
+											<span class="px-2 py-0.5 rounded-md bg-surface-container-high text-[10px] font-code text-on-surface-variant">
 												{opt.badge}
 											</span>
 										{/if}
@@ -570,7 +570,7 @@
 									<div class="flex items-center gap-2 flex-wrap">
 										<span class="font-headline text-sm font-semibold text-on-surface">{opt.label}</span>
 										{#if opt.badge}
-											<span class="px-2 py-0.5 rounded-full bg-surface-container-high text-[10px] font-code text-on-surface-variant">
+											<span class="px-2 py-0.5 rounded-md bg-surface-container-high text-[10px] font-code text-on-surface-variant">
 												{opt.badge}
 											</span>
 										{/if}
@@ -699,7 +699,7 @@
 							<span class="font-headline text-sm font-semibold text-on-surface">Video Preview</span>
 							<button
 								type="button"
-								class="px-4 py-1.5 rounded-full text-xs font-headline font-semibold transition-all cursor-pointer {camTesting
+								class="px-4 py-1.5 rounded-lg text-xs font-headline font-semibold transition-all cursor-pointer {camTesting
 									? 'bg-error text-on-error'
 									: 'bg-primary text-on-primary hover:bg-primary-fixed'}"
 								onclick={toggleCamTest}
@@ -767,7 +767,7 @@
 							{#if import.meta.env.DEV}
 								<button
 									type="button"
-									class="px-4 py-1.5 rounded-full bg-surface-container-highest hover:bg-surface-bright text-xs font-headline font-semibold text-primary border border-primary/20 transition-all active:scale-95 cursor-pointer"
+									class="px-4 py-1.5 rounded-lg bg-surface-container-highest hover:bg-surface-bright text-xs font-headline font-semibold text-primary border border-primary/20 transition-all active:scale-95 cursor-pointer"
 									onclick={() => cotilla.rotateKey()}
 								>
 									Rotate Key Now
@@ -879,7 +879,7 @@
 			<div class="p-4 px-6 border-t border-white/5 bg-surface-container-low flex justify-end">
 				<button
 					type="button"
-					class="px-5 py-2 rounded-full bg-primary text-on-primary hover:bg-primary-fixed font-headline text-xs font-semibold tracking-wide uppercase transition-all shadow-sm cursor-pointer active:scale-95"
+					class="px-5 py-2 rounded-lg bg-primary text-on-primary hover:bg-primary-fixed font-headline text-xs font-semibold tracking-wide uppercase transition-all shadow-sm cursor-pointer active:scale-95"
 					onclick={() => ui.closeSettings()}
 				>
 					Done

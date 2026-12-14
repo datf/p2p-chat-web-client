@@ -289,13 +289,64 @@ export function supportsCameraQRScan(): boolean {
 	return typeof window !== 'undefined' && 'BarcodeDetector' in window;
 }
 
-export async function scanQRCodeFromVideo(videoEl: HTMLVideoElement): Promise<string | null> {
-	if (!supportsCameraQRScan()) return null;
+export function scanQRCodeFromVideo(
+	videoEl: HTMLVideoElement,
+	opts?: { signal?: AbortSignal; intervalMs?: number }
+): Promise<string | null> {
+	if (!supportsCameraQRScan()) return Promise.resolve(null);
 	const DetectorCtor = (window as any).BarcodeDetector;
 	const detector = new DetectorCtor({ formats: ['qr_code'] });
-	const results = await detector.detect(videoEl);
-	if (Array.isArray(results) && results.length > 0 && results[0]?.rawValue) {
-		return String(results[0].rawValue);
-	}
-	return null;
+	const intervalMs = opts?.intervalMs ?? 150;
+	const signal = opts?.signal;
+
+	return new Promise((resolve) => {
+		let rafId: number | null = null;
+		let lastCheck = 0;
+		let busy = false;
+		let done = false;
+
+		const finish = (val: string | null) => {
+			if (done) return;
+			done = true;
+			if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+				cancelAnimationFrame(rafId);
+				rafId = null;
+			}
+			signal?.removeEventListener('abort', onAbort);
+			resolve(val);
+		};
+
+		const onAbort = () => finish(null);
+		if (signal?.aborted) {
+			finish(null);
+			return;
+		}
+		signal?.addEventListener('abort', onAbort, { once: true });
+
+		const step = (ts: number) => {
+			if (done) return;
+			if (!busy && ts - lastCheck >= intervalMs && videoEl.readyState >= 2) {
+				busy = true;
+				lastCheck = ts;
+				detector
+					.detect(videoEl)
+					.then((results: any) => {
+						if (done) return;
+						if (Array.isArray(results) && results.length > 0 && results[0]?.rawValue) {
+							finish(String(results[0].rawValue));
+							return;
+						}
+						busy = false;
+						rafId = requestAnimationFrame(step);
+					})
+					.catch(() => {
+						busy = false;
+						if (!done) rafId = requestAnimationFrame(step);
+					});
+				return;
+			}
+			rafId = requestAnimationFrame(step);
+		};
+		rafId = requestAnimationFrame(step);
+	});
 }

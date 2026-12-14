@@ -307,6 +307,7 @@ export class CotillaStore {
 		try {
 			await this.client.loadWasm();
 			this.wasmReady = true;
+			this.account.bindWasmCallbacks();
 		} catch (e) {
 			console.error('Crypto engine load error:', e);
 			notifications.notifyError('Failed to initialize zero-knowledge crypto engine.');
@@ -398,6 +399,9 @@ export class CotillaStore {
 
 			this.room.setCurrentRoomHash(inviteHash);
 			this.room.addRecentRoom(ev.roomID, ev.roomKey, inviteHash);
+			this.chat.restoreTabMessages(ev.roomID);
+			this.restoreSavedDMs();
+			this.backfillChannelMetadata(ev.roomID);
 
 			if (typeof window !== 'undefined' && window.location?.hash) {
 				window.history?.replaceState?.(null, '', window.location.pathname + (window.location.search || ''));
@@ -423,6 +427,9 @@ export class CotillaStore {
 
 		this.client.on('channelMembersChanged', (ev: any) => {
 			this.room.bumpMembership();
+			if (ev?.roomID) {
+				this.backfillChannelMetadata(ev.roomID);
+			}
 			if (ev?.roomID && this.account.savedRoomStatuses.has(ev.roomID)) {
 				this.account.savedRoomStatuses.set(ev.roomID, 'online');
 			}
@@ -705,8 +712,9 @@ export class CotillaStore {
 		} catch {}
 	}
 
-	autoRejoinSavedRooms() {
-		// Restore saved 1:1 DM channels for claimed accounts.
+	private savedRoomStatusTimer: ReturnType<typeof setTimeout> | null = null;
+
+	restoreSavedDMs() {
 		const savedDMs = Object.values(this.account.activeAccount?.saved_dms ?? {});
 		for (const dm of savedDMs) {
 			if (!dm?.scope_id || !dm.room_key) continue;
@@ -718,6 +726,49 @@ export class CotillaStore {
 			} catch {}
 			this.chat.ensureDMSession(peerAddr, dm.scope_id, dm.room_key, dm.peer_master_pub);
 		}
+	}
+
+	backfillChannelMetadata(roomID: string) {
+		if (!roomID || !this.wasm) return;
+		try {
+			const gpRaw = this.wasm.channelGroupProperties?.(roomID);
+			if (gpRaw) {
+				const gp = JSON.parse(gpRaw);
+				if (gp && typeof gp === 'object' && !gp.error && (gp.name || gp.description)) {
+					this.account.groupPropsByRoom.set(roomID, gp);
+				}
+			}
+		} catch {}
+		try {
+			const profsRaw = this.wasm.channelProfiles?.(roomID);
+			if (profsRaw) {
+				const list = JSON.parse(profsRaw);
+				if (Array.isArray(list)) {
+					let changed = false;
+					for (const prof of list) {
+						const key = prof?.master_pub || prof?.session_pub;
+						if (!key) continue;
+						this.account.profilesByKey.set(key, prof);
+						if (prof.session_pub) this.account.profilesByKey.set(prof.session_pub, prof);
+						const tp =
+							this.wasm.resolvePeerTransport?.(roomID, prof.session_pub || '') ||
+							(prof.master_pub ? this.wasm.resolvePeerTransport?.(roomID, prof.master_pub) : '');
+						if (tp) this.account.profilesByKey.set(tp, prof);
+						changed = true;
+						if (prof.avatar_hash && !this.account.avatarsByHash.has(prof.avatar_hash)) {
+							void this.account.ensureAvatarLoaded(roomID, prof.avatar_hash);
+						}
+					}
+					if (changed) {
+						this.account.profilesVersion++;
+					}
+				}
+			}
+		} catch {}
+	}
+
+	autoRejoinSavedRooms() {
+		this.restoreSavedDMs();
 
 		const rooms = this.account.savedRooms;
 		if (!rooms.length || !this.wasm?.joinChannel) return;
@@ -741,6 +792,24 @@ export class CotillaStore {
 				} catch {}
 			});
 		}
+		if (this.savedRoomStatusTimer) {
+			clearTimeout(this.savedRoomStatusTimer);
+		}
+		this.savedRoomStatusTimer = setTimeout(() => {
+			this.savedRoomStatusTimer = null;
+			for (const r of this.account.savedRooms) {
+				if (!r.room_id || this.account.savedRoomStatuses.get(r.room_id) !== 'connecting') continue;
+				let count = 0;
+				try {
+					const raw = this.wasm?.channelMembers?.(r.room_id);
+					if (raw) {
+						const arr = JSON.parse(raw);
+						if (Array.isArray(arr)) count = arr.length;
+					}
+				} catch {}
+				this.account.savedRoomStatuses.set(r.room_id, count > 1 ? 'online' : 'offline');
+			}
+		}, 4500);
 	}
 
 	clearRecentRooms() {
@@ -1050,6 +1119,20 @@ export class CotillaStore {
 			this.chat.switchSession(resolvedTransport);
 			return;
 		}
+		if (masterPub) {
+			for (const existing of this.chat.sessions.values()) {
+				if (existing.isDM && existing.peerMasterPub === masterPub) {
+					if (existing.peerAddr !== resolvedTransport && existing.roomID && existing.roomKey) {
+						this.chat.sessions.set(existing.id, { ...existing, peerAddr: resolvedTransport });
+						try {
+							this.client?.registerDMSession?.(existing.roomID, existing.roomKey, resolvedTransport, masterPub);
+						} catch {}
+					}
+					this.chat.switchSession(existing.id);
+					return;
+				}
+			}
+		}
 		try {
 			const res = this.client?.sendDirectInvite(resolvedTransport, 'dm', 'Private Chat');
 			if (res?.status === 'ok' && res.payload) {
@@ -1156,6 +1239,16 @@ export class CotillaStore {
 			notifications.notifyError('No active DM session for call.');
 			return;
 		}
+		if (sess.roomKey) {
+			try {
+				this.client?.registerDMSession?.(
+					sess.roomID,
+					sess.roomKey,
+					sess.peerAddr || sess.id,
+					sess.peerMasterPub || ''
+				);
+			} catch {}
+		}
 		this.chat.switchSession(sess.id);
 		await this.calls.joinCall(this.client, this.room.me, {
 			scopeID: sess.roomID,
@@ -1253,6 +1346,7 @@ export class CotillaStore {
 	resolvePeerProfile(addr?: string, masterPub?: string, scopeID?: string): {
 		displayName: string;
 		avatarUrl?: string;
+		avatarHash?: string;
 		isClaimed: boolean;
 		status?: string;
 	} {
@@ -1268,6 +1362,7 @@ export class CotillaStore {
 		return {
 			displayName: prof?.display_name || short(masterPub || addr || ''),
 			avatarUrl,
+			avatarHash,
 			isClaimed: Boolean(masterPub || prof?.master_pub),
 			status: prof?.status
 		};
@@ -1381,6 +1476,9 @@ export class CotillaStore {
 		this.account.setOnPairingComplete(() => {
 			this.autoRejoinSavedRooms();
 			notifications.notifySuccess('Device paired and synced!');
+		});
+		this.account.setOnAccountSyncUpdate(() => {
+			this.restoreSavedDMs();
 		});
 		const acct = await this.account.initVault();
 		if (acct && this.wasm?.loadAccount) {

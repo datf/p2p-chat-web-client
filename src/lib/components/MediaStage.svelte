@@ -14,17 +14,52 @@
 	import Icon from './ui/Icon.svelte';
 	import SidebarToggleButton from './ui/SidebarToggleButton.svelte';
 
-	let participants = $derived(Array.from(cotilla.callParticipants.values()));
+	let unifiedPeers = $derived(cotilla.unifiedPeers());
+	let participants = $derived(
+		Array.from(cotilla.callParticipants.values()).map((p) => {
+			if (p.isLocal) {
+				return {
+					...p,
+					displayName: cotilla.myDisplayName || 'You',
+					avatarUrl: cotilla.myAvatarUrl || undefined
+				};
+			}
+			const matched = unifiedPeers.find(
+				(u) =>
+					u.id === p.peerAddr ||
+					u.transportPub === p.peerAddr ||
+					u.sessions.includes(p.peerAddr)
+			);
+			const prof = cotilla.resolvePeerProfile(
+				p.peerAddr,
+				matched?.masterPub,
+				cotilla.callScopeID || cotilla.roomID || undefined
+			);
+			return {
+				...p,
+				displayName: prof.displayName || p.shortAddr,
+				avatarUrl: prof.avatarUrl
+			};
+		})
+	);
 	let allViews = $derived(
 		sortCallViews(buildCallViews(participants, cotilla.camStream, cotilla.screenStream))
 	);
 	let layout = $derived(computeStageLayout(allViews, ui.pinnedViewId));
 
-	let callTitle = $derived(
-		cotilla.callIsDM
-			? `1:1 Private Call${cotilla.callPeerAddr ? ` (@${short(cotilla.callPeerAddr)})` : ''}`
-			: `Room: #${cotilla.roomID ? cotilla.roomID.slice(0, 8) : 'Active Call'}`
-	);
+	let callTitle = $derived.by(() => {
+		if (cotilla.callIsDM) {
+			if (!cotilla.callPeerAddr) return '1:1 Private Call';
+			const dmSess = cotilla.sessions.get(cotilla.callPeerAddr);
+			const prof = cotilla.resolvePeerProfile(
+				cotilla.callPeerAddr,
+				dmSess?.peerMasterPub,
+				cotilla.callScopeID || undefined
+			);
+			return `1:1 Private Call (@${prof.displayName || short(cotilla.callPeerAddr)})`;
+		}
+		return `Room: ${cotilla.activeRoomName || (cotilla.roomID ? `#${cotilla.roomID.slice(0, 8)}` : 'Active Call')}`;
+	});
 
 	let securityBadgeLabel = $derived.by(() => {
 		if (import.meta.env.DEV) {
@@ -91,15 +126,23 @@
 	}
 
 	function openTileMenu(view: CallView, coords: { x: number; y: number }) {
-		const peer = cotilla.peers.get(view.peerAddr);
+		const matched = unifiedPeers.find(
+			(u) =>
+				u.id === view.peerAddr ||
+				u.transportPub === view.peerAddr ||
+				u.sessions.includes(view.peerAddr)
+		);
+		const peer = cotilla.peers.get(matched?.transportPub || view.peerAddr);
 		ui.openPeerContextMenu({
 			peerAddr: view.peerAddr,
-			shortAddr: peer?.shortAddress || view.title,
+			transportPub: matched?.transportPub || peer?.address || view.peerAddr,
+			masterPub: matched?.masterPub || peer?.masterPub,
+			shortAddr: matched?.displayName || peer?.shortAddress || view.title,
 			isLocal: view.isLocal,
 			isCallParticipant: true,
-			isDirect: peer?.isDirect,
-			invitedBy: peer?.invitedBy,
-			latencyMs: peer?.latencyMs,
+			isDirect: matched?.isDirect ?? peer?.isDirect,
+			invitedBy: matched?.invitedBy ?? peer?.invitedBy,
+			latencyMs: matched?.latencyMs ?? peer?.latencyMs,
 			isScreen: view.kind === 'screen',
 			hasVideo: view.hasVideo,
 			viewId: view.id,

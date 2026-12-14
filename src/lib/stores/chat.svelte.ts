@@ -18,6 +18,7 @@ export class ChatStore {
 	seenAttachments = new Set<string>();
 	seenMessageKeys = new Set<string>();
 	blobUrls = new Set<string>();
+	currentRoomID = '';
 
 	constructor() {
 		this.initSession('main', 'Group Room', false);
@@ -98,6 +99,9 @@ export class ChatStore {
 		}
 		const list = this.messages.get(targetSession)!;
 		this.messages.set(targetSession, [...list, msg]);
+		if (targetSession === 'main' && !msg.isSystem && this.currentRoomID) {
+			this.persistTabMessages(this.currentRoomID);
+		}
 
 		if (targetSession !== this.activeSessionId) {
 			const tab = this.sessions.get(targetSession);
@@ -117,6 +121,9 @@ export class ChatStore {
 		const updated = [...list];
 		updated[idx] = { ...current, text: newText, edited: true, editedAt };
 		this.messages.set(targetSession, updated);
+		if (targetSession === 'main' && this.currentRoomID) {
+			this.persistTabMessages(this.currentRoomID);
+		}
 		return true;
 	}
 
@@ -136,6 +143,9 @@ export class ChatStore {
 			deleted: true
 		};
 		this.messages.set(targetSession, updated);
+		if (targetSession === 'main' && this.currentRoomID) {
+			this.persistTabMessages(this.currentRoomID);
+		}
 		return true;
 	}
 
@@ -230,7 +240,46 @@ export class ChatStore {
 		}));
 	}
 
+	persistTabMessages(roomID: string) {
+		if (!roomID || typeof window === 'undefined' || !window.sessionStorage) return;
+		try {
+			const list = (this.messages.get('main') || [])
+				.filter((m): m is ChatMessage => m.type === 'text' && !m.isSystem && !m.deleted)
+				.slice(-200);
+			window.sessionStorage.setItem(`cotilla_tab_msgs_${roomID}`, JSON.stringify(list));
+		} catch {}
+	}
+
+	restoreTabMessages(roomID: string) {
+		this.currentRoomID = roomID || '';
+		if (!roomID || typeof window === 'undefined' || !window.sessionStorage) return;
+		try {
+			const raw = window.sessionStorage.getItem(`cotilla_tab_msgs_${roomID}`);
+			if (!raw) return;
+			const parsed = JSON.parse(raw);
+			if (!Array.isArray(parsed)) return;
+			for (const item of parsed) {
+				if (!item || item.type !== 'text' || !item.id || item.deleted) continue;
+				if (this.seenMessageKeys.has(item.id)) continue;
+				this.seenMessageKeys.add(item.id);
+				const list = this.messages.get('main') || [];
+				this.messages.set('main', [...list, item as ChatMessage]);
+			}
+		} catch {}
+	}
+
+	clearTabMessages(roomID: string) {
+		if (!roomID || typeof window === 'undefined' || !window.sessionStorage) return;
+		try {
+			window.sessionStorage.removeItem(`cotilla_tab_msgs_${roomID}`);
+		} catch {}
+	}
+
 	resetForLeave() {
+		if (this.currentRoomID) {
+			this.clearTabMessages(this.currentRoomID);
+			this.currentRoomID = '';
+		}
 		for (const url of this.blobUrls) {
 			try {
 				URL.revokeObjectURL(url);

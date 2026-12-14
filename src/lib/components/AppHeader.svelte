@@ -29,7 +29,7 @@
 		{#if cotilla.roomID}
 			<div class="flex items-center gap-1.5">
 				<div
-					class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container text-on-surface font-code text-xs border border-white/5 max-w-60 truncate"
+					class="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container text-on-surface font-code text-xs border border-white/5 max-w-60 truncate"
 					title={cotilla.activeRoomDescription || cotilla.roomID}
 				>
 					<span class="text-primary font-bold">#</span>
@@ -54,7 +54,7 @@
 				{#if import.meta.env.DEV}
 					<button
 						type="button"
-						class="hidden lg:flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-headline font-medium transition-all cursor-pointer active:scale-95"
+						class="hidden lg:flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-headline font-medium transition-all cursor-pointer active:scale-95"
 						onclick={() => cotilla.rotateKey()}
 						title="Rotate Forward-Secret Encryption Key"
 					>
@@ -69,7 +69,7 @@
 	<!-- Right Status & Controls Strip -->
 	<div class="flex items-center gap-3">
 		<!-- Mesh Network Latency & Quality Readout -->
-		<div class="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-surface-container text-on-surface-variant text-xs font-code border border-white/5" title={cotilla.statusText}>
+		<div class="hidden sm:flex items-center gap-2 px-3 py-1 rounded-lg bg-surface-container text-on-surface-variant text-xs font-code border border-white/5" title={cotilla.statusText}>
 			<div class="flex items-end gap-0.5 h-3">
 				<span class="w-0.5 h-1.5 {cotilla.connected ? 'bg-primary' : 'bg-outline'} rounded-full"></span>
 				<span class="w-0.5 h-2.5 {cotilla.connected ? 'bg-primary' : 'bg-outline'} rounded-full"></span>
@@ -94,7 +94,7 @@
 			<!-- Leave Room Button -->
 			<button
 				type="button"
-				class="h-8 px-3 rounded-full flex items-center gap-1 text-xs font-headline font-medium text-error hover:bg-error-container/20 transition-colors cursor-pointer active:scale-95"
+				class="h-8 px-3 rounded-lg flex items-center gap-1 text-xs font-headline font-medium text-error hover:bg-error-container/20 transition-colors cursor-pointer active:scale-95"
 				onclick={() => ui.openLeaveConfirm()}
 				title="Leave this Burner Room"
 			>
@@ -106,7 +106,7 @@
 		<!-- User Identity Chip -->
 		<button
 			type="button"
-			class="flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full bg-surface-container-high text-on-surface cursor-pointer hover:bg-surface-bright transition-colors"
+			class="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-lg bg-surface-container-high text-on-surface cursor-pointer hover:bg-surface-bright transition-colors"
 			onclick={() => ui.openSettings()}
 			title={cotilla.account.isClaimed
 				? `Claimed Account: ${cotilla.account.activeFingerprint}`

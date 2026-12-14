@@ -69,14 +69,14 @@
 			</div>
 			<div class="flex items-center gap-2">
 				<span class="font-headline text-xl font-bold tracking-tight text-on-surface">RESONATE</span>
-				<span class="px-2 py-0.5 rounded-full bg-surface-container-highest text-primary font-code text-xs uppercase tracking-wider">
+				<span class="px-2 py-0.5 rounded-md bg-surface-container-highest text-primary font-code text-xs uppercase tracking-wider">
 					v{UI_VERSION}
 				</span>
 			</div>
 		</div>
 
 		<div class="flex items-center gap-3">
-			<div class="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-surface-container-low text-on-surface-variant font-code text-xs border border-white/5 shadow-sm">
+			<div class="flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-surface-container-low text-on-surface-variant font-code text-xs border border-white/5 shadow-sm">
 				<span class="relative flex h-2 w-2">
 					<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
 					<span class="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
@@ -109,7 +109,7 @@
 				</div>
 
 				<div class="flex flex-col gap-4 relative z-10">
-					<div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary font-headline text-xs font-semibold w-fit">
+					<div class="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-primary/10 border border-primary/20 text-primary font-headline text-xs font-semibold w-fit">
 						<span class="material-symbols-outlined text-[16px]">verified</span>
 						<span>ZERO-KNOWLEDGE EPHEMERAL MESH</span>
 					</div>
@@ -142,7 +142,7 @@
 					<div class="flex flex-wrap items-center gap-4 pt-1">
 						<button
 							type="button"
-							class="inline-flex items-center gap-2 px-7 py-3.5 rounded-full bg-primary text-on-primary font-headline text-sm font-semibold hover:bg-primary-fixed glow-primary transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-md"
+							class="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl bg-primary text-on-primary font-headline text-sm font-semibold hover:bg-primary-fixed glow-primary transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-md"
 							onclick={handleCreateRoom}
 							disabled={isCreating}
 						>
@@ -164,7 +164,7 @@
 							<span class="font-headline text-sm text-on-surface font-semibold">Have an invite link or code?</span>
 							<span class="font-code text-xs text-on-surface-variant">Paste full invite link or enter room hash</span>
 						</div>
-						<div class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-highest font-code text-xs text-primary border border-primary/20">
+						<div class="flex items-center gap-1.5 px-3 py-1 rounded-md bg-surface-container-highest font-code text-xs text-primary border border-primary/20">
 							<span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
 							<span>Instant Connect</span>
 						</div>
