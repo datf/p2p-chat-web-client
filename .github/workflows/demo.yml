@@ -1,0 +1,84 @@
+name: Demo Assets
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'scripts/demo/**'
+      - 'Makefile'
+      - 'package.json'
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  generate-demo:
+    name: Generate & Validate Animated SVG Demo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: 'pnpm'
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Download latest cotilla-server release binary
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p .demo-bin
+          TAG=$(gh release view --repo datf/cotilla-protocol --json tagName -q .tagName)
+          gh release download "$TAG" --repo datf/cotilla-protocol --pattern 'cotilla-*-linux-amd64.tar.gz' -D .demo-bin
+          tar -xzf .demo-bin/cotilla-*-linux-amd64.tar.gz -C .demo-bin --strip-components=1
+          chmod +x .demo-bin/cotilla-server
+      - name: Generate screenshots and docs/demo.svg
+        env:
+          COTILLA_BIN: ${{ github.workspace }}/.demo-bin/cotilla-server
+          PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+        run: make demo
+      - name: Validate docs/demo.svg
+        run: make demo-validate
+      - name: Upload demo artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-demo-assets
+          path: |
+            docs/demo.svg
+            docs/screenshots/*.png
+
+  open-pr:
+    name: Open PR for Updated Demo Assets
+    needs: generate-demo
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: web-demo-assets
+          path: docs
+      - name: Check for asset changes
+        id: diff
+        run: |
+          if git diff --quiet docs/demo.svg; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Create Pull Request
+        if: steps.diff.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          commit-message: 'docs: update automated demo SVG'
+          branch: 'chore/update-demo-assets'
+          title: 'docs: update automated demo SVG'
+          body: 'Automated refresh of `docs/demo.svg` generated via `make demo`.'
+          add-paths: 'docs/demo.svg'

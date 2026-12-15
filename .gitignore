@@ -24,3 +24,6 @@ Thumbs.db
 # Vite
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# Demo intermediates (only self-contained docs/demo.svg is tracked)
+docs/screenshots/

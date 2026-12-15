@@ -2,6 +2,8 @@
 
 An ephemeral, zero-knowledge, peer-to-peer WebRTC burner room webapp built with **Svelte 5**, **SvelteKit** and **Tailwind CSS v4**.
 
+![Cotilla Web Client Demo](docs/demo.svg)
+
 It runs both **standalone** (served directly as a static SPA without any seeder) and as a **P2P-seeded single-file bundle** (`dist/cotilla-svelte.html`) delivered over the Cotilla mesh via `cmd/seeder`.
 
 ---

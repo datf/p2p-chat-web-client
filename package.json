@@ -19,7 +19,8 @@
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch"
+		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"demo": "node scripts/demo/capture.mjs && node scripts/demo/assemble-svg.mjs && node scripts/demo/validate-svg.mjs docs/demo.svg"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-static": "^4.0.0",
@@ -28,6 +29,7 @@
 		"@tailwindcss/vite": "^4.3.0",
 		"@types/node": "^26.6.11",
 		"html-minifier-terser": "^7.2.0",
+		"puppeteer-core": "^26.1.0",
 		"svelte": "^5.60.2",
 		"svelte-check": "^4.7.9",
 		"tailwindcss": "^4.3.0",
