@@ -27,19 +27,23 @@ jobs:
           cache: 'pnpm'
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Download latest cotilla-server release binary
+      - name: Download latest cotilla-server & protocol web runtime
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p .demo-bin
+          mkdir -p .demo-bin .demo-web
           TAG=$(gh release view --repo datf/cotilla-protocol --json tagName -q .tagName)
           ARCHIVE="cotilla-${TAG}-linux-amd64.tar.gz"
           gh release download "$TAG" --repo datf/cotilla-protocol --pattern "$ARCHIVE" -D .demo-bin
           tar -xzf ".demo-bin/${ARCHIVE}" -C .demo-bin --strip-components=1
           chmod +x .demo-bin/cotilla-server
+          gh api -H "Accept: application/vnd.github.raw+json" "/repos/datf/cotilla-protocol/contents/web/cotilla.js?ref=${TAG}" > .demo-web/cotilla.js
+          gh api -H "Accept: application/vnd.github.raw+json" "/repos/datf/cotilla-protocol/contents/web/sframe-worker.js?ref=${TAG}" > .demo-web/sframe-worker.js
+          test -s .demo-web/cotilla.js && test -s .demo-web/sframe-worker.js
       - name: Generate screenshots and docs/demo.svg
         env:
           COTILLA_BIN: ${{ github.workspace }}/.demo-bin/cotilla-server
+          COTILLA_WEB_DIR: ${{ github.workspace }}/.demo-web
           PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
         run: make demo
       - name: Validate docs/demo.svg
