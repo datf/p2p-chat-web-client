@@ -33,8 +33,9 @@ jobs:
         run: |
           mkdir -p .demo-bin
           TAG=$(gh release view --repo datf/cotilla-protocol --json tagName -q .tagName)
-          gh release download "$TAG" --repo datf/cotilla-protocol --pattern 'cotilla-*-linux-amd64.tar.gz' -D .demo-bin
-          tar -xzf .demo-bin/cotilla-*-linux-amd64.tar.gz -C .demo-bin --strip-components=1
+          ARCHIVE="cotilla-${TAG}-linux-amd64.tar.gz"
+          gh release download "$TAG" --repo datf/cotilla-protocol --pattern "$ARCHIVE" -D .demo-bin
+          tar -xzf ".demo-bin/${ARCHIVE}" -C .demo-bin --strip-components=1
           chmod +x .demo-bin/cotilla-server
       - name: Generate screenshots and docs/demo.svg
         env:
@@ -68,7 +69,7 @@ jobs:
       - name: Check for asset changes
         id: diff
         run: |
-          if git diff --quiet docs/demo.svg; then
+          if [ -z "$(git status --porcelain docs/demo.svg)" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
