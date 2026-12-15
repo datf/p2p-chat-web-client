@@ -26,18 +26,16 @@ function resolveServerBinary() {
 		process.env.COTILLA_BIN,
 		process.env.COTILLA_SERVER_BIN,
 		path.resolve(ROOT_DIR, '../dist/bin/cotilla'),
-		path.resolve(ROOT_DIR, '../dist/bin/cotilla-server'),
 		path.resolve(ROOT_DIR, '../cotilla-protocol/dist/bin/cotilla'),
-		path.resolve(ROOT_DIR, '../cotilla-protocol/dist/bin/cotilla-server'),
-		path.resolve(ROOT_DIR, './dist/bin/cotilla-server')
+		path.resolve(ROOT_DIR, './dist/bin/cotilla')
 	].filter(Boolean);
 	for (const c of candidates) {
 		if (fs.existsSync(c)) return c;
 	}
-	const inPath = findInPath(['cotilla', 'cotilla-server']);
+	const inPath = findInPath(['cotilla']);
 	if (inPath) return inPath;
 	throw new Error(
-		'Could not find cotilla-server binary. Set COTILLA_BIN or build it with `make server` from cotilla-protocol.'
+		'Could not find cotilla binary. Set COTILLA_BIN or build it with `make cotilla` from cotilla-protocol.'
 	);
 }
 

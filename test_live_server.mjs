@@ -5,18 +5,19 @@ import path from 'node:path';
 
 async function main() {
   const candidates = [
+    process.env.COTILLA_BIN,
     process.env.COTILLA_SERVER_BIN,
-    '../dist/bin/cotilla-server',
-    './dist/bin/cotilla-server',
-    './bin/cotilla-server',
-    '../bin/cotilla-server'
+    '../dist/bin/cotilla',
+    './dist/bin/cotilla',
+    './bin/cotilla',
+    '../bin/cotilla'
   ].filter(Boolean);
   const serverBin = candidates.find((p) => fs.existsSync(p)) || null;
-  assert.ok(serverBin, 'cotilla-server binary must exist (run make server)');
+  assert.ok(serverBin, 'cotilla binary must exist (run make cotilla)');
 
   const webDir = fs.existsSync('build') ? 'build' : 'svelte/build';
 
-  console.log(`[TEST] Starting cotilla-server with -web ${webDir} on 127.0.0.1:8889...`);
+  console.log(`[TEST] Starting cotilla with -web ${webDir} on 127.0.0.1:8889...`);
   const serverProc = spawn(serverBin, ['-addr', '127.0.0.1:8889', '-web', webDir], {
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -28,7 +29,7 @@ async function main() {
   serverProc.on('exit', (code) => {
     exited = true;
     if (code !== 0 && code !== null) {
-      console.error(`cotilla-server exited unexpectedly with code ${code}`);
+      console.error(`cotilla exited unexpectedly with code ${code}`);
     }
   });
 
