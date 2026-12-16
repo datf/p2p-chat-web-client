@@ -674,10 +674,38 @@ async function main() {
 		assert.equal(cotilla.noiseSuppressionMode, 'builtin', 'Default NS mode should be builtin');
 		assert.equal(cotilla.echoCancellationMode, 'builtin', 'Default AEC mode should be builtin');
 		assert.equal(cotilla.voiceIsolation, true);
-		assert.equal(cotilla.autoGainControl, true);
+		assert.equal(cotilla.autoGainControl, false, 'Default AGC should be false');
+		assert.equal(cotilla.micGain, 1.0, 'Default manual micGain should be 1.0');
+		assert.equal(cotilla.micEnabled, true, 'joinGroupCall must auto-enable microphone');
 
+		// Mute preservation on re-entering same active call scope
+		await cotilla.toggleMic();
+		assert.equal(cotilla.micEnabled, false);
+		await cotilla.joinGroupCall();
+		assert.equal(cotilla.micEnabled, false, 'Re-entering same active call must preserve muted state');
+
+		// Unmute for live audio processing checks
 		await cotilla.toggleMic();
 		assert.equal(cotilla.micEnabled, true);
+
+		// Canonical peer volume stability: claim migration + duplicate track.id stream preservation
+		cotilla.setPeerGain(carol, 0.45);
+		assert.equal(cotilla.getPeerGain(carol), 0.45);
+		cotilla.calls.migratePeerGainToMaster([carol], 'master_carol_pub');
+		assert.equal(cotilla.getPeerGain(carol, 'master_carol_pub'), 0.45);
+		const prevCarolAudioStream = cotilla.callParticipants.get(carol)?.audioStream;
+		cotilla.client._emit('callRemoteTrack', {
+			scopeID: cotilla.roomID,
+			peerAddr: carol,
+			kind: 'audio',
+			track: carolAudioTrack,
+			stream: remoteStream
+		});
+		assert.equal(
+			cotilla.callParticipants.get(carol)?.audioStream,
+			prevCarolAudioStream,
+			'Duplicate remote track.id must reuse existing audioStream without pipeline rebuild'
+		);
 
 		// Live audio preference changes during 4-participant call
 		cotilla.voiceIsolation = false;

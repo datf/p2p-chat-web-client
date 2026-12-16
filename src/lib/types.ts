@@ -80,6 +80,7 @@ export type TimelineItem = ChatMessage | AttachmentItem;
 export interface CallParticipant {
 	peerAddr: string;
 	shortAddr: string;
+	masterPub?: string;
 	displayName?: string;
 	avatarUrl?: string;
 	isLocal: boolean;
@@ -98,6 +99,7 @@ export interface CallParticipant {
 export interface CallView {
 	id: string; // "cam:<peerAddr>" or "screen:<peerAddr>"
 	peerAddr: string;
+	masterPub?: string;
 	title: string;
 	avatarUrl?: string;
 	kind: 'participant' | 'screen';
@@ -107,6 +109,13 @@ export interface CallView {
 	isSpeaking: boolean;
 	stream?: MediaStream;
 	screenStartedAt?: number;
+}
+
+export interface ConversationLayoutState {
+	manualModeOverride: LayoutMode | null;
+	pinnedViewId: string | null;
+	autoFocusedScreenId: string | null;
+	seenScreenIds: string[];
 }
 
 export interface SessionTab {
@@ -166,10 +175,27 @@ export interface AudioProcessorStatus {
 }
 
 export interface AudioProcessingPrefs {
+	schemaVersion?: number;
 	noiseSuppressionMode: NoiseSuppressionMode;
 	echoCancellationMode: EchoCancellationMode;
 	autoGainControl: boolean;
 	voiceIsolation: boolean;
+	micGain: number;
+}
+
+export interface DeviceSelectionPrefs {
+	schemaVersion: 1;
+	audioInputId: string;
+	audioInputLabel: string;
+	audioOutputId: string;
+	audioOutputLabel: string;
+	videoInputId: string;
+	videoInputLabel: string;
+}
+
+export interface PeerVolumeEntry {
+	gain: number;
+	updatedAt: number;
 }
 
 export type WebcamResolutionPreset = '360p' | '480p' | '720p' | '1080p';

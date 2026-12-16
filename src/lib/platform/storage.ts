@@ -1,7 +1,9 @@
 import type {
 	AudioProcessingPrefs,
+	DeviceSelectionPrefs,
 	EchoCancellationMode,
 	NoiseSuppressionMode,
+	PeerVolumeEntry,
 	RecentRoom,
 	ScreenResolutionPreset,
 	VideoCapturePrefs,
@@ -12,7 +14,10 @@ const RECENT_ROOMS_KEY = 'cotilla_recent_rooms';
 const SIGNALING_URL_KEY = 'cotilla_signaling_url';
 const ICE_SERVERS_KEY = 'cotilla_ice_servers';
 const AUDIO_PROCESSING_KEY = 'cotilla_audio_processing';
+const DEVICE_SELECTIONS_KEY = 'cotilla.devices.v1';
 const VIDEO_CAPTURE_PREFS_KEY = 'cotilla.video.capturePrefs';
+const PEER_VOLUMES_KEY = 'cotilla.peerVolumes.v1';
+const MAX_PEER_VOLUME_ENTRIES = 200;
 
 export interface IceServerPrefs {
 	urls: string;
@@ -36,11 +41,35 @@ const VALID_NS_MODES = new Set<NoiseSuppressionMode>(['off', 'builtin']);
 const VALID_EC_MODES = new Set<EchoCancellationMode>(['off', 'builtin']);
 
 export const DEFAULT_AUDIO_PROCESSING_PREFS: AudioProcessingPrefs = {
+	schemaVersion: 2,
 	noiseSuppressionMode: 'builtin',
 	echoCancellationMode: 'builtin',
-	autoGainControl: true,
-	voiceIsolation: true
+	autoGainControl: false,
+	voiceIsolation: true,
+	micGain: 1.0
 };
+
+export const DEFAULT_DEVICE_SELECTION_PREFS: DeviceSelectionPrefs = {
+	schemaVersion: 1,
+	audioInputId: '',
+	audioInputLabel: '',
+	audioOutputId: '',
+	audioOutputLabel: '',
+	videoInputId: '',
+	videoInputLabel: ''
+};
+
+function clampGain(val: unknown, fallback = 1.0): number {
+	const n = Number(val);
+	if (!Number.isFinite(n)) return fallback;
+	return Math.max(0, Math.min(2, Math.round(n * 100) / 100));
+}
+
+function normalizeDeviceId(val: unknown): string {
+	if (typeof val !== 'string') return '';
+	const trimmed = val.trim();
+	return trimmed === 'default' ? '' : trimmed;
+}
 
 function getSessionStorage(): Storage | null {
 	if (typeof window === 'undefined') return null;
@@ -215,6 +244,49 @@ export function resolveIceServers(): IceServerEntry[] | undefined {
 	return out.length > 0 ? out : undefined;
 }
 
+export function loadDeviceSelectionPrefs(): DeviceSelectionPrefs {
+	const storage = getLocalStorage();
+	if (!storage) return { ...DEFAULT_DEVICE_SELECTION_PREFS };
+	try {
+		const raw = storage.getItem(DEVICE_SELECTIONS_KEY);
+		if (!raw) return { ...DEFAULT_DEVICE_SELECTION_PREFS };
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_DEVICE_SELECTION_PREFS };
+
+		return {
+			schemaVersion: 1,
+			audioInputId: normalizeDeviceId(parsed.audioInputId),
+			audioInputLabel: typeof parsed.audioInputLabel === 'string' ? parsed.audioInputLabel : '',
+			audioOutputId: normalizeDeviceId(parsed.audioOutputId),
+			audioOutputLabel: typeof parsed.audioOutputLabel === 'string' ? parsed.audioOutputLabel : '',
+			videoInputId: normalizeDeviceId(parsed.videoInputId),
+			videoInputLabel: typeof parsed.videoInputLabel === 'string' ? parsed.videoInputLabel : ''
+		};
+	} catch (e) {
+		console.warn('Failed to load device selection preferences', e);
+		return { ...DEFAULT_DEVICE_SELECTION_PREFS };
+	}
+}
+
+export function saveDeviceSelectionPrefs(prefs: DeviceSelectionPrefs): void {
+	const storage = getLocalStorage();
+	if (!storage) return;
+	try {
+		const normalized: DeviceSelectionPrefs = {
+			schemaVersion: 1,
+			audioInputId: normalizeDeviceId(prefs.audioInputId),
+			audioInputLabel: typeof prefs.audioInputLabel === 'string' ? prefs.audioInputLabel : '',
+			audioOutputId: normalizeDeviceId(prefs.audioOutputId),
+			audioOutputLabel: typeof prefs.audioOutputLabel === 'string' ? prefs.audioOutputLabel : '',
+			videoInputId: normalizeDeviceId(prefs.videoInputId),
+			videoInputLabel: typeof prefs.videoInputLabel === 'string' ? prefs.videoInputLabel : ''
+		};
+		storage.setItem(DEVICE_SELECTIONS_KEY, JSON.stringify(normalized));
+	} catch (e) {
+		console.warn('Failed to save device selection preferences', e);
+	}
+}
+
 export function loadAudioProcessingPrefs(): AudioProcessingPrefs {
 	const storage = getLocalStorage();
 	if (!storage) return { ...DEFAULT_AUDIO_PROCESSING_PREFS };
@@ -230,18 +302,37 @@ export function loadAudioProcessingPrefs(): AudioProcessingPrefs {
 		const ec = VALID_EC_MODES.has(parsed.echoCancellationMode)
 			? (parsed.echoCancellationMode as EchoCancellationMode)
 			: DEFAULT_AUDIO_PROCESSING_PREFS.echoCancellationMode;
+		const vi =
+			typeof parsed.voiceIsolation === 'boolean'
+				? parsed.voiceIsolation
+				: DEFAULT_AUDIO_PROCESSING_PREFS.voiceIsolation;
+
+		// v1 -> v2 migration: reset autoGainControl to false once and initialize micGain = 1.0
+		if (parsed.schemaVersion !== 2) {
+			const migrated: AudioProcessingPrefs = {
+				schemaVersion: 2,
+				noiseSuppressionMode: ns,
+				echoCancellationMode: ec,
+				autoGainControl: false,
+				voiceIsolation: vi,
+				micGain: 1.0
+			};
+			try {
+				storage.setItem(AUDIO_PROCESSING_KEY, JSON.stringify(migrated));
+			} catch {}
+			return migrated;
+		}
 
 		return {
+			schemaVersion: 2,
 			noiseSuppressionMode: ns,
 			echoCancellationMode: ec,
 			autoGainControl:
 				typeof parsed.autoGainControl === 'boolean'
 					? parsed.autoGainControl
 					: DEFAULT_AUDIO_PROCESSING_PREFS.autoGainControl,
-			voiceIsolation:
-				typeof parsed.voiceIsolation === 'boolean'
-					? parsed.voiceIsolation
-					: DEFAULT_AUDIO_PROCESSING_PREFS.voiceIsolation
+			voiceIsolation: vi,
+			micGain: clampGain(parsed.micGain, DEFAULT_AUDIO_PROCESSING_PREFS.micGain)
 		};
 	} catch (e) {
 		console.warn('Failed to load audio processing preferences', e);
@@ -253,9 +344,63 @@ export function saveAudioProcessingPrefs(prefs: AudioProcessingPrefs): void {
 	const storage = getLocalStorage();
 	if (!storage) return;
 	try {
-		storage.setItem(AUDIO_PROCESSING_KEY, JSON.stringify(prefs));
+		const normalized: AudioProcessingPrefs = {
+			schemaVersion: 2,
+			noiseSuppressionMode: prefs.noiseSuppressionMode,
+			echoCancellationMode: prefs.echoCancellationMode,
+			autoGainControl: Boolean(prefs.autoGainControl),
+			voiceIsolation: Boolean(prefs.voiceIsolation),
+			micGain: clampGain(prefs.micGain, 1.0)
+		};
+		storage.setItem(AUDIO_PROCESSING_KEY, JSON.stringify(normalized));
 	} catch (e) {
 		console.warn('Failed to save audio processing preferences', e);
+	}
+}
+
+export function loadPeerVolumePrefs(): Record<string, PeerVolumeEntry> {
+	const storage = getLocalStorage();
+	if (!storage) return {};
+	try {
+		const raw = storage.getItem(PEER_VOLUMES_KEY);
+		if (!raw) return {};
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== 'object') return {};
+		const out: Record<string, PeerVolumeEntry> = {};
+		for (const [key, val] of Object.entries(parsed)) {
+			if (!key.startsWith('master:') || !val || typeof val !== 'object') continue;
+			const entry = val as any;
+			const gain = clampGain(entry.gain, 1.0);
+			const updatedAt = Number.isFinite(Number(entry.updatedAt)) ? Number(entry.updatedAt) : Date.now();
+			out[key] = { gain, updatedAt };
+		}
+		return out;
+	} catch (e) {
+		console.warn('Failed to load peer volume preferences', e);
+		return {};
+	}
+}
+
+export function savePeerVolumePrefs(entries: Record<string, PeerVolumeEntry>): void {
+	const storage = getLocalStorage();
+	if (!storage) return;
+	try {
+		const valid = Object.entries(entries)
+			.filter(([key, val]) => key.startsWith('master:') && val && typeof val === 'object')
+			.map(([key, val]) => [
+				key,
+				{
+					gain: clampGain(val.gain, 1.0),
+					updatedAt: Number.isFinite(Number(val.updatedAt)) ? Number(val.updatedAt) : Date.now()
+				}
+			] as [string, PeerVolumeEntry]);
+
+		// LRU-cap at MAX_PEER_VOLUME_ENTRIES by updatedAt descending
+		valid.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+		const capped = Object.fromEntries(valid.slice(0, MAX_PEER_VOLUME_ENTRIES));
+		storage.setItem(PEER_VOLUMES_KEY, JSON.stringify(capped));
+	} catch (e) {
+		console.warn('Failed to save peer volume preferences', e);
 	}
 }
 

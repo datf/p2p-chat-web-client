@@ -6,8 +6,9 @@
 		notifications,
 		createRmsAudioMeter,
 		stopMediaStream,
-		acquireAudioStream,
+		acquireAudioStreamWithFallback,
 		createAudioProcessingPipeline,
+		createLocalAudioChain,
 		describeActiveAudioModes,
 		mediaStream,
 		copyTextToClipboard,
@@ -15,6 +16,7 @@
 		UI_VERSION,
 		type RmsMeterHandle,
 		type AudioProcessingPipeline,
+		type LocalAudioChain,
 		type AudioProcessorStatus,
 		type NoiseSuppressionMode,
 		type EchoCancellationMode
@@ -70,7 +72,39 @@
 	let micTestRawStream: MediaStream | null = null;
 	let micTestStream = $state<MediaStream | null>(null);
 	let micTestPipeline: AudioProcessingPipeline | null = null;
+	let micTestChain: LocalAudioChain | null = null;
 	let micTestGeneration = 0;
+	let lockedSingleDeviceHint = $state(false);
+	let repromptingMic = $state(false);
+
+	const supportsSinkId =
+		typeof HTMLMediaElement !== 'undefined' &&
+		typeof (HTMLMediaElement.prototype as any).setSinkId === 'function';
+
+	function explicitDevices(list: MediaDeviceInfo[]): MediaDeviceInfo[] {
+		return list.filter((d) => d.deviceId !== '' && d.deviceId !== 'default');
+	}
+
+	function defaultDeviceSuffix(list: MediaDeviceInfo[]): string {
+		const def = list.find((d) => d.deviceId === 'default' && d.label);
+		if (!def?.label) return '';
+		const cleaned = def.label.replace(/^Default\s*-\s*/i, '').trim();
+		return cleaned ? ` (${cleaned})` : '';
+	}
+
+	let explicitAudioInputs = $derived(explicitDevices(cotilla.availableAudioInputs));
+	let explicitAudioOutputs = $derived(explicitDevices(cotilla.availableAudioOutputs));
+	let explicitVideoInputs = $derived(explicitDevices(cotilla.availableVideoInputs));
+
+	let defaultAudioInputLabel = $derived(
+		`Default System Microphone${defaultDeviceSuffix(cotilla.availableAudioInputs)}`
+	);
+	let defaultAudioOutputLabel = $derived(
+		`Default System Output${defaultDeviceSuffix(cotilla.availableAudioOutputs)}`
+	);
+	let defaultVideoInputLabel = $derived(
+		`Default System Camera${defaultDeviceSuffix(cotilla.availableVideoInputs)}`
+	);
 
 	let camTesting = $state(false);
 	let camTestStream = $state<MediaStream | null>(null);
@@ -88,19 +122,16 @@
 			iceUrlsInput = icePrefs.urls;
 			iceUsernameInput = icePrefs.username;
 			iceCredentialInput = icePrefs.credential;
-			cotilla.refreshDevices().then((list) => {
-				if (list.audioInputs.length && !cotilla.selectedAudioInputId) {
-					cotilla.selectedAudioInputId = list.audioInputs[0].deviceId;
-				}
-				if (list.audioOutputs.length && !cotilla.selectedAudioOutputId) {
-					cotilla.selectedAudioOutputId = list.audioOutputs[0].deviceId;
-				}
-				if (list.videoInputs.length && !cotilla.selectedVideoInputId) {
-					cotilla.selectedVideoInputId = list.videoInputs[0].deviceId;
-				}
-			});
+			lockedSingleDeviceHint = false;
+			void cotilla.refreshDevices();
 		} else {
 			stopTests();
+		}
+	});
+
+	$effect(() => {
+		if (micTestChain) {
+			micTestChain.setMicGain(cotilla.micGain);
 		}
 	});
 
@@ -114,6 +145,10 @@
 		if (micMeterHandle) {
 			micMeterHandle.stop();
 			micMeterHandle = null;
+		}
+		if (micTestChain) {
+			micTestChain.destroy();
+			micTestChain = null;
 		}
 		if (micTestPipeline) {
 			micTestPipeline.destroy();
@@ -135,16 +170,16 @@
 		micTesting = true;
 		micTestStatus = { state: 'initializing', message: 'Opening microphone…' };
 		try {
-			const constraintOpts = cotilla.devices.getAudioConstraintsOptions(
-				cotilla.selectedAudioInputId || undefined
-			);
-			const rawStream = await acquireAudioStream(constraintOpts);
+			const constraintOpts = cotilla.devices.getAudioConstraintsOptions();
+			const { stream: rawStream } = await acquireAudioStreamWithFallback(constraintOpts);
 			if (gen !== micTestGeneration || !micTesting || !ui.settingsOpen) {
 				stopMediaStream(rawStream);
 				return;
 			}
 			micTestRawStream = rawStream;
-			rawTrackSettings = rawStream.getAudioTracks()[0]?.getSettings?.() || null;
+			const rawTrack = rawStream.getAudioTracks()[0] || null;
+			rawTrackSettings = rawTrack?.getSettings?.() || null;
+			void cotilla.refreshDevices();
 
 			const pipeline = await createAudioProcessingPipeline(rawStream, {
 				noiseSuppressionMode: cotilla.noiseSuppressionMode,
@@ -162,9 +197,11 @@
 				return;
 			}
 			micTestPipeline = pipeline;
-			micTestStream = pipeline.stream;
+			const chain = createLocalAudioChain(pipeline.stream, cotilla.micGain);
+			micTestChain = chain;
+			micTestStream = chain ? chain.stream : pipeline.stream;
 			micMeterHandle = createRmsAudioMeter(
-				pipeline.stream,
+				micTestStream,
 				(level) => {
 					micTestLevel = level;
 				},
@@ -206,6 +243,28 @@
 		});
 	}
 
+	async function handleGrantMicAccess() {
+		repromptingMic = true;
+		lockedSingleDeviceHint = false;
+		try {
+			await cotilla.requestMicPermissionAndRefresh();
+		} finally {
+			repromptingMic = false;
+		}
+	}
+
+	async function handleRepromptBrowserMic() {
+		repromptingMic = true;
+		lockedSingleDeviceHint = false;
+		try {
+			const res = await cotilla.requestBrowserMicRePrompt();
+			lockedSingleDeviceHint = Boolean(res.lockedSingleDevice);
+			restartMicTestIfActive();
+		} finally {
+			repromptingMic = false;
+		}
+	}
+
 	async function toggleCamTest() {
 		if (camTesting) {
 			stopCamTest();
@@ -213,10 +272,11 @@
 		}
 		try {
 			const stream = await navigator.mediaDevices.getUserMedia({
-				video: cotilla.selectedVideoInputId ? { deviceId: { exact: cotilla.selectedVideoInputId } } : true
+				video: cotilla.effectiveVideoInputId ? { deviceId: { exact: cotilla.effectiveVideoInputId } } : true
 			});
 			camTestStream = stream;
 			camTesting = true;
+			void cotilla.refreshDevices();
 		} catch (err: unknown) {
 			notifications.notifyError(err, 'Camera Test Error');
 		}
@@ -379,22 +439,62 @@
 					<AccountSettingsTab />
 				{:else if activeTab === 'audio'}
 					<div class="flex flex-col gap-2">
-						<label for="mic-select" class="font-headline text-xs font-semibold text-outline uppercase tracking-wider">
-							Input Device (Microphone)
-						</label>
+						<div class="flex items-center justify-between gap-2 flex-wrap">
+							<label for="mic-select" class="font-headline text-xs font-semibold text-outline uppercase tracking-wider">
+								Input Device (Microphone)
+							</label>
+							{#if cotilla.activeAudioInputLabel}
+								<span class="text-[11px] font-code text-primary truncate max-w-[260px]" title={cotilla.activeAudioInputLabel}>
+									Active: {cotilla.activeAudioInputLabel}
+								</span>
+							{/if}
+						</div>
 						<select
 							id="mic-select"
-							bind:value={cotilla.selectedAudioInputId}
-							onchange={restartMicTestIfActive}
+							value={cotilla.devices.isAudioInputDisconnected ? '' : cotilla.selectedAudioInputId}
+							onchange={(e) => {
+								cotilla.setSelectedAudioInput(e.currentTarget.value);
+								restartMicTestIfActive();
+							}}
 							class="w-full bg-surface-container-low border border-white/10 rounded-xl px-3 py-2.5 text-sm text-on-surface focus:outline-none focus:border-primary"
 						>
-							{#each cotilla.availableAudioInputs as dev (dev.deviceId)}
+							<option value="">{defaultAudioInputLabel}</option>
+							{#if cotilla.devices.isAudioInputDisconnected}
+								<option value={cotilla.selectedAudioInputId} disabled>
+									{cotilla.devices.selectedAudioInputLabel || cotilla.selectedAudioInputId} (disconnected — using System Default)
+								</option>
+							{/if}
+							{#each explicitAudioInputs as dev (dev.deviceId)}
 								<option value={dev.deviceId}>{dev.label || `Microphone ${dev.deviceId.slice(0, 5)}`}</option>
 							{/each}
-							{#if cotilla.availableAudioInputs.length === 0}
-								<option value="">Default System Microphone</option>
-							{/if}
 						</select>
+						<div class="flex items-center gap-2 flex-wrap">
+							{#if !cotilla.hasDeviceLabels}
+								<button
+									type="button"
+									data-action="allow-mic-access"
+									disabled={repromptingMic}
+									onclick={handleGrantMicAccess}
+									class="px-3 py-1.5 rounded-lg text-xs font-headline font-semibold bg-primary/15 text-primary hover:bg-primary/25 transition-colors cursor-pointer disabled:opacity-50"
+								>
+									Allow Microphone Access to List Devices
+								</button>
+							{/if}
+							<button
+								type="button"
+								data-action="reprompt-browser-mic"
+								disabled={repromptingMic}
+								onclick={handleRepromptBrowserMic}
+								class="px-3 py-1.5 rounded-lg text-xs font-headline font-semibold bg-surface-container-high text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors cursor-pointer disabled:opacity-50"
+							>
+								Re-prompt Browser Mic
+							</button>
+						</div>
+						{#if lockedSingleDeviceHint}
+							<p class="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2">
+								Your browser remembered a single microphone for this site. Click the padlock/mic icon in the browser address bar to allow another microphone, then click Re-prompt Browser Mic.
+							</p>
+						{/if}
 					</div>
 
 					<div class="flex flex-col gap-2">
@@ -403,16 +503,26 @@
 						</label>
 						<select
 							id="speaker-select"
-							bind:value={cotilla.selectedAudioOutputId}
-							class="w-full bg-surface-container-low border border-white/10 rounded-xl px-3 py-2.5 text-sm text-on-surface focus:outline-none focus:border-primary"
+							disabled={!supportsSinkId}
+							value={cotilla.devices.isAudioOutputDisconnected ? '' : cotilla.selectedAudioOutputId}
+							onchange={(e) => cotilla.setSelectedAudioOutput(e.currentTarget.value)}
+							class="w-full bg-surface-container-low border border-white/10 rounded-xl px-3 py-2.5 text-sm text-on-surface focus:outline-none focus:border-primary disabled:opacity-60"
 						>
-							{#each cotilla.availableAudioOutputs as dev (dev.deviceId)}
+							<option value="">{defaultAudioOutputLabel}</option>
+							{#if cotilla.devices.isAudioOutputDisconnected}
+								<option value={cotilla.selectedAudioOutputId} disabled>
+									{cotilla.devices.selectedAudioOutputLabel || cotilla.selectedAudioOutputId} (disconnected — using System Default)
+								</option>
+							{/if}
+							{#each explicitAudioOutputs as dev (dev.deviceId)}
 								<option value={dev.deviceId}>{dev.label || `Speaker ${dev.deviceId.slice(0, 5)}`}</option>
 							{/each}
-							{#if cotilla.availableAudioOutputs.length === 0}
-								<option value="">Default System Output</option>
-							{/if}
 						</select>
+						{#if !supportsSinkId}
+							<p class="text-xs text-on-surface-variant">
+								Audio output selection is managed by your OS / browser settings on this platform.
+							</p>
+						{/if}
 					</div>
 
 					<div class="p-4 rounded-2xl bg-surface-container-low border border-white/5 flex flex-col gap-3">
@@ -459,7 +569,7 @@
 								<audio
 									use:mediaStream={{
 										stream: micTestStream,
-										sinkId: cotilla.selectedAudioOutputId,
+										sinkId: cotilla.effectiveAudioOutputId,
 										volume: 1.0
 									}}
 									autoplay
@@ -582,10 +692,48 @@
 
 					</fieldset>
 
-					<fieldset class="flex flex-col gap-2 border-0 p-0 m-0">
+					<fieldset class="flex flex-col gap-3 border-0 p-0 m-0">
 						<legend class="font-headline text-xs font-semibold text-outline uppercase tracking-wider mb-2">
 							Gain & Local Processing
 						</legend>
+
+						<div class="p-3.5 rounded-xl bg-surface-container-low border border-white/5 flex flex-col gap-2">
+							<div class="flex items-center justify-between gap-2">
+								<label for="mic-gain-slider" class="font-headline text-sm font-semibold text-on-surface">
+									Microphone Level (Manual Gain)
+								</label>
+								<div class="flex items-center gap-2">
+									<span data-mic-gain-label class="font-code text-xs tabular-nums text-primary font-semibold">
+										{cotilla.micGain === 0 ? 'Muted' : `${Math.round(cotilla.micGain * 100)}%`}
+									</span>
+									{#if Math.round(cotilla.micGain * 100) !== 100}
+										<button
+											type="button"
+											onclick={() => (cotilla.micGain = 1.0)}
+											class="px-2 py-0.5 rounded-md text-[11px] font-headline font-semibold bg-surface-container-high text-on-surface-variant hover:text-on-surface cursor-pointer"
+										>
+											Reset
+										</button>
+									{/if}
+								</div>
+							</div>
+							<input
+								id="mic-gain-slider"
+								type="range"
+								min="0"
+								max="200"
+								step="1"
+								value={Math.round(cotilla.micGain * 100)}
+								oninput={(e) => (cotilla.micGain = Number(e.currentTarget.value) / 100)}
+								class="w-full accent-primary cursor-pointer"
+							/>
+							<div class="flex justify-between text-[10px] font-code text-outline">
+								<span>0%</span>
+								<span>100%</span>
+								<span>200%</span>
+							</div>
+						</div>
+
 						<div class="flex items-start gap-3 p-3 rounded-xl bg-surface-container-low border border-white/5 hover:border-white/10 transition-colors">
 							<input
 								id="agc-toggle"
@@ -601,6 +749,11 @@
 								<span class="font-body text-xs text-on-surface-variant">
 									Normalizes quiet and loud microphone speech levels
 								</span>
+								{#if cotilla.autoGainControl}
+									<span class="font-body text-[11px] text-amber-300/90 mt-1">
+										Browser Automatic Gain Control dynamically adjusts input level and may counteract manual microphone gain.
+									</span>
+								{/if}
 							</label>
 						</div>
 					</fieldset>
@@ -611,15 +764,19 @@
 						</label>
 						<select
 							id="cam-select"
-							bind:value={cotilla.selectedVideoInputId}
+							value={cotilla.devices.isVideoInputDisconnected ? '' : cotilla.selectedVideoInputId}
+							onchange={(e) => cotilla.setSelectedVideoInput(e.currentTarget.value)}
 							class="w-full bg-surface-container-low border border-white/10 rounded-xl px-3 py-2.5 text-sm text-on-surface focus:outline-none focus:border-primary"
 						>
-							{#each cotilla.availableVideoInputs as dev (dev.deviceId)}
+							<option value="">{defaultVideoInputLabel}</option>
+							{#if cotilla.devices.isVideoInputDisconnected}
+								<option value={cotilla.selectedVideoInputId} disabled>
+									{cotilla.devices.selectedVideoInputLabel || cotilla.selectedVideoInputId} (disconnected — using System Default)
+								</option>
+							{/if}
+							{#each explicitVideoInputs as dev (dev.deviceId)}
 								<option value={dev.deviceId}>{dev.label || `Camera ${dev.deviceId.slice(0, 5)}`}</option>
 							{/each}
-							{#if cotilla.availableVideoInputs.length === 0}
-								<option value="">Default Web Camera</option>
-							{/if}
 						</select>
 					</div>
 

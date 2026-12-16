@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { cotilla, mediaStream } from '#lib';
 	import { createCallGainMixer } from '../platform/audioGain';
@@ -12,7 +12,7 @@
 		Array.from(cotilla.callParticipants.values()).filter((p) => !p.isLocal && p.audioStream)
 	);
 
-	// Synchronize incoming streams through Web Audio Gain pipeline
+	// Synchronize incoming streams through Web Audio Gain pipeline (untracking peerGains so slider drags never rebuild pipelines)
 	$effect(() => {
 		const currentPeers = new Set<string>();
 
@@ -24,11 +24,8 @@
 					const prevRaw = rawStreams.get(p.peerAddr);
 					if (!existing || prevRaw !== p.audioStream) {
 						rawStreams.set(p.peerAddr, p.audioStream);
-						const processed = mixer.attachStream(
-							p.peerAddr,
-							p.audioStream,
-							cotilla.getPeerGain(p.peerAddr)
-						);
+						const initialGain = untrack(() => cotilla.getPeerGain(p.peerAddr, p.masterPub));
+						const processed = mixer.attachStream(p.peerAddr, p.audioStream, initialGain);
 						processedStreams.set(p.peerAddr, processed);
 					}
 				}
@@ -45,11 +42,12 @@
 		}
 	});
 
-	// Reactively apply gain adjustments from slider to the Web Audio node
+	// Reactively apply gain adjustments from slider / profile claim migration to the Web Audio node
 	$effect(() => {
 		if (!cotilla.callJoined) return;
+		void cotilla.account.profilesVersion;
 		for (const p of remoteAudioParticipants) {
-			const gain = cotilla.getPeerGain(p.peerAddr);
+			const gain = cotilla.getPeerGain(p.peerAddr, p.masterPub);
 			mixer.setGain(p.peerAddr, gain);
 		}
 	});
@@ -67,11 +65,15 @@
 		{#each remoteAudioParticipants as p (p.peerAddr)}
 			{@const hasProcessed = processedStreams.has(p.peerAddr)}
 			{@const outStream = processedStreams.get(p.peerAddr) || p.audioStream || null}
-			{@const currentGain = cotilla.getPeerGain(p.peerAddr)}
+			{@const currentGain = cotilla.getPeerGain(p.peerAddr, p.masterPub)}
+			{@const effectiveSink = cotilla.effectiveAudioOutputId}
 			<audio
+				data-sink-peer={p.peerAddr}
+				data-sink-id={effectiveSink || 'default'}
+				data-sink-gain={currentGain.toFixed(2)}
 				use:mediaStream={{
 					stream: outStream,
-					sinkId: cotilla.selectedAudioOutputId,
+					sinkId: effectiveSink,
 					volume: hasProcessed ? 1.0 : Math.min(1.0, currentGain)
 				}}
 				autoplay

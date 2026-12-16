@@ -17,7 +17,7 @@ async function main() {
 			normalizeAttachmentMeta,
 			parseInviteInput
 		} = await server.ssrLoadModule('./src/lib/utils/format.ts');
-		const { createRmsAudioMeter } = await server.ssrLoadModule('./src/lib/platform/audioAnalyser.ts');
+		const { createRmsAudioMeter, SpeakingHysteresis } = await server.ssrLoadModule('./src/lib/platform/audioAnalyser.ts');
 		const { createCallGainMixer, combineLocalAudioStreams } = await server.ssrLoadModule('./src/lib/platform/audioGain.ts');
 		const {
 			loadRecentRooms,
@@ -26,9 +26,14 @@ async function main() {
 			getDefaultSignalingUrl,
 			loadAudioProcessingPrefs,
 			saveAudioProcessingPrefs,
+			loadDeviceSelectionPrefs,
+			saveDeviceSelectionPrefs,
+			loadPeerVolumePrefs,
+			savePeerVolumePrefs,
 			loadVideoCapturePrefs,
 			saveVideoCapturePrefs
 		} = await server.ssrLoadModule('./src/lib/platform/storage.ts');
+		const { mediaStream } = await server.ssrLoadModule('./src/lib/platform/attachments.ts');
 		const {
 			buildAudioTrackConstraints,
 			audioHardwareConstraintKey,
@@ -360,11 +365,51 @@ async function main() {
 			});
 			try {
 				assert.deepEqual(loadAudioProcessingPrefs(), {
+					schemaVersion: 2,
+					noiseSuppressionMode: 'builtin',
+					echoCancellationMode: 'builtin',
+					autoGainControl: false,
+					voiceIsolation: true,
+					micGain: 1.0
+				});
+
+				// Legacy v1 -> v2 migration preserves NS/EC while resetting AGC to false
+				mockStorage.setItem(
+					'cotilla_audio_processing',
+					JSON.stringify({
+						noiseSuppressionMode: 'off',
+						echoCancellationMode: 'builtin',
+						autoGainControl: true,
+						voiceIsolation: true
+					})
+				);
+				assert.deepEqual(loadAudioProcessingPrefs(), {
+					schemaVersion: 2,
+					noiseSuppressionMode: 'off',
+					echoCancellationMode: 'builtin',
+					autoGainControl: false,
+					voiceIsolation: true,
+					micGain: 1.0
+				});
+
+				// Explicit v2 opt-in (autoGainControl: true, micGain: 1.45) persists intact
+				saveAudioProcessingPrefs({
+					schemaVersion: 2,
 					noiseSuppressionMode: 'builtin',
 					echoCancellationMode: 'builtin',
 					autoGainControl: true,
-					voiceIsolation: true
+					voiceIsolation: true,
+					micGain: 1.45
 				});
+				assert.deepEqual(loadAudioProcessingPrefs(), {
+					schemaVersion: 2,
+					noiseSuppressionMode: 'builtin',
+					echoCancellationMode: 'builtin',
+					autoGainControl: true,
+					voiceIsolation: true,
+					micGain: 1.45
+				});
+
 				mockStorage.setItem('cotilla_audio_processing', '{bad json');
 				const origWarn = console.warn;
 				const warnCalls = [];
@@ -380,13 +425,16 @@ async function main() {
 					noiseSuppressionMode: 'off',
 					echoCancellationMode: 'off',
 					autoGainControl: false,
-					voiceIsolation: false
+					voiceIsolation: false,
+					micGain: 1.0
 				});
 				assert.deepEqual(loadAudioProcessingPrefs(), {
+					schemaVersion: 2,
 					noiseSuppressionMode: 'off',
 					echoCancellationMode: 'off',
 					autoGainControl: false,
-					voiceIsolation: false
+					voiceIsolation: false,
+					micGain: 1.0
 				});
 			} finally {
 				globalThis.window = origWindow;
@@ -633,6 +681,94 @@ async function main() {
 			assert.equal(chat.applyMessageEdit('main', 'canon-1', 'resurrect', 3000), false);
 
 			console.log('  ✓ Scroll controller, drag-drop filtering & ChatStore edit/delete verified');
+		}
+
+		// 12. DeviceSelectionPrefs, PeerVolumePrefs, mediaStream setSinkId idempotency & SpeakingHysteresis
+		{
+			const mem = new Map();
+			const mockStorage = {
+				getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+				setItem: (k, v) => mem.set(k, String(v)),
+				removeItem: (k) => mem.delete(k)
+			};
+			const origWindow = globalThis.window;
+			globalThis.window = { localStorage: mockStorage };
+			try {
+				assert.deepEqual(loadDeviceSelectionPrefs(), {
+					schemaVersion: 1,
+					audioInputId: '',
+					audioInputLabel: '',
+					audioOutputId: '',
+					audioOutputLabel: '',
+					videoInputId: '',
+					videoInputLabel: ''
+				});
+				saveDeviceSelectionPrefs({
+					schemaVersion: 1,
+					audioInputId: 'mic-usb',
+					audioInputLabel: 'USB Studio Mic',
+					audioOutputId: 'default',
+					audioOutputLabel: '',
+					videoInputId: 'cam-usb',
+					videoInputLabel: 'USB Cam'
+				});
+				const loadedDev = loadDeviceSelectionPrefs();
+				assert.equal(loadedDev.audioInputId, 'mic-usb');
+				assert.equal(loadedDev.audioInputLabel, 'USB Studio Mic');
+				assert.equal(loadedDev.audioOutputId, '', '"default" must normalize to ""');
+				assert.equal(loadedDev.videoInputId, 'cam-usb');
+
+				// PeerVolumePrefs only persists master:* keys and caps LRU at 200
+				const many = {};
+				for (let i = 0; i < 210; i++) {
+					many[`master:pub-${i}`] = { gain: 0.75, updatedAt: 1000 + i };
+				}
+				many['peer:ephemeral-1'] = { gain: 0.5, updatedAt: 99999 };
+				savePeerVolumePrefs(many);
+				const loadedVols = loadPeerVolumePrefs();
+				assert.equal(Object.keys(loadedVols).length, 200, 'Peer volumes must be LRU-capped at 200');
+				assert.equal(loadedVols['peer:ephemeral-1'], undefined, 'Ephemeral peer:* keys must not persist');
+				assert.equal(loadedVols['master:pub-209']?.gain, 0.75, 'Most recent master key must be retained');
+				assert.equal(loadedVols['master:pub-0'], undefined, 'Oldest master key must be evicted');
+			} finally {
+				globalThis.window = origWindow;
+			}
+
+			// mediaStream action setSinkId idempotency and reset to ""
+			const sinkCalls = [];
+			const fakeEl = {
+				srcObject: null,
+				volume: 1,
+				sinkId: '',
+				play: () => Promise.resolve(),
+				pause: () => {},
+				setSinkId: (id) => {
+					sinkCalls.push(id);
+					fakeEl.sinkId = id;
+					return Promise.resolve();
+				}
+			};
+			const action = mediaStream(fakeEl, { sinkId: '' });
+			assert.equal(sinkCalls.length, 0, 'Mount with sinkId="" must make 0 setSinkId calls');
+			action.update({ sinkId: '' });
+			assert.equal(sinkCalls.length, 0, 'Update with sinkId="" must make 0 setSinkId calls');
+			action.update({ sinkId: 'out-headset' });
+			assert.deepEqual(sinkCalls, ['out-headset']);
+			action.update({ sinkId: 'out-headset', volume: 0.8 });
+			assert.deepEqual(sinkCalls, ['out-headset'], 'Repeated identical sinkId must be idempotent');
+			action.update({ sinkId: '' });
+			assert.deepEqual(sinkCalls, ['out-headset', ''], 'Switching back to "" must call setSinkId("")');
+			action.destroy();
+
+			// SpeakingHysteresis attack & release hold
+			const h = new SpeakingHysteresis();
+			assert.equal(h.update(0, 0), false);
+			assert.equal(h.update(10, 100), false, 'Single moderate sample does not trigger immediately');
+			assert.equal(h.update(10, 220), true, 'Sustained >=120ms triggers speaking');
+			assert.equal(h.update(2, 500), true, 'Short pause (<650ms) holds speaking');
+			assert.equal(h.update(2, 1200), false, 'Silence >=650ms releases speaking');
+
+			console.log('  ✓ DeviceSelectionPrefs, PeerVolumePrefs, mediaStream setSinkId & SpeakingHysteresis verified');
 		}
 
 		console.log('\n>>> ALL UTILS AND PLATFORM TESTS PASSED! <<<\n');

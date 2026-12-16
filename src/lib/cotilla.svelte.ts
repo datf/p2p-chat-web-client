@@ -23,7 +23,7 @@ import { notifications } from './stores/notifications.svelte';
 import { ui } from './stores/ui.svelte';
 import { RoomStore } from './stores/room.svelte';
 import { ChatStore } from './stores/chat.svelte';
-import { CallStore, type CallTarget } from './stores/calls.svelte';
+import { CallStore, resolveCanonicalVolumeKey, type CallTarget, type JoinCallOptions } from './stores/calls.svelte';
 import { DeviceStore } from './stores/devices.svelte';
 import { AccountStore } from './stores/account.svelte';
 
@@ -50,8 +50,21 @@ export class CotillaStore {
 	private initPromise: Promise<void> | null = null;
 
 	constructor() {
+		this.calls.setLocalMicGain(this.devices.micGain);
 		this.calls.setStatusCallback((status) => {
 			this.devices.audioProcessorStatus = status;
+		});
+		this.calls.setTrackAcquiredCallback((track) => {
+			this.devices.setActiveAudioInputTrack(track);
+			if (track) {
+				void this.devices.refreshDevices();
+			}
+		});
+		this.calls.setPeerKeyResolver((peerAddr, masterPubHint) =>
+			this.resolvePeerVolumeKey(peerAddr, masterPubHint)
+		);
+		this.account.setOnProfileBound((masterPub, aliases) => {
+			this.calls.migratePeerGainToMaster(aliases, masterPub);
 		});
 	}
 
@@ -94,14 +107,34 @@ export class CotillaStore {
 
 	get selectedAudioInputId() { return this.devices.selectedAudioInputId; }
 	set selectedAudioInputId(id: string) {
-		this.devices.selectedAudioInputId = id;
+		this.setSelectedAudioInput(id);
+	}
+
+	setSelectedAudioInput(id: string) {
+		this.devices.setSelectedAudioInput(id);
 		if (this.calls.callJoined && this.calls.localStream) {
 			void this.calls.switchAudioInput(
 				this.client,
 				this.room.me,
-				this.devices.getAudioConstraintsOptions(id)
+				this.devices.getAudioConstraintsOptions(this.devices.effectiveAudioInputId)
 			);
 		}
+	}
+
+	get effectiveAudioInputId() { return this.devices.effectiveAudioInputId; }
+	get effectiveAudioOutputId() { return this.devices.effectiveAudioOutputId; }
+	get effectiveVideoInputId() { return this.devices.effectiveVideoInputId; }
+	get activeAudioInputLabel() { return this.devices.activeAudioInputLabel; }
+	get hasDeviceLabels() { return this.devices.hasDeviceLabels; }
+
+	get micGain(): number {
+		return this.devices.micGain;
+	}
+	set micGain(val: number) {
+		const clamped = Math.max(0, Math.min(2, Math.round(val * 100) / 100));
+		this.devices.micGain = clamped;
+		this.devices.persistAudioPrefs();
+		this.calls.setLocalMicGain(clamped);
 	}
 
 	get noiseSuppressionMode(): NoiseSuppressionMode {
@@ -148,17 +181,25 @@ export class CotillaStore {
 
 	get selectedAudioOutputId() { return this.devices.selectedAudioOutputId; }
 	set selectedAudioOutputId(id: string) {
-		this.devices.selectedAudioOutputId = id;
+		this.setSelectedAudioOutput(id);
+	}
+
+	setSelectedAudioOutput(id: string) {
+		this.devices.setSelectedAudioOutput(id);
 	}
 
 	get selectedVideoInputId() { return this.devices.selectedVideoInputId; }
 	set selectedVideoInputId(id: string) {
-		this.devices.selectedVideoInputId = id;
+		this.setSelectedVideoInput(id);
+	}
+
+	setSelectedVideoInput(id: string) {
+		this.devices.setSelectedVideoInput(id);
 		if (this.calls.callJoined && this.calls.camEnabled) {
 			void this.calls.switchVideoInput(
 				this.client,
 				this.room.me,
-				this.devices.getCameraConstraintsOptions(id)
+				this.devices.getCameraConstraintsOptions(this.devices.effectiveVideoInputId)
 			);
 		}
 	}
@@ -754,6 +795,12 @@ export class CotillaStore {
 							this.wasm.resolvePeerTransport?.(roomID, prof.session_pub || '') ||
 							(prof.master_pub ? this.wasm.resolvePeerTransport?.(roomID, prof.master_pub) : '');
 						if (tp) this.account.profilesByKey.set(tp, prof);
+						if (prof.master_pub) {
+							const aliases = [prof.session_pub, tp].filter((x): x is string => Boolean(x));
+							if (aliases.length > 0) {
+								this.calls.migratePeerGainToMaster(aliases, prof.master_pub);
+							}
+						}
 						changed = true;
 						if (prof.avatar_hash && !this.account.avatarsByHash.has(prof.avatar_hash)) {
 							void this.account.ensureAvatarLoaded(roomID, prof.avatar_hash);
@@ -890,20 +937,111 @@ export class CotillaStore {
 		}
 	}
 
-	getPeerGain(peerAddr: string): number {
-		return this.calls.getPeerGain(peerAddr);
+	resolvePeerVolumeKey(peerAddr: string, masterPubHint?: string | null): string {
+		if (!peerAddr) return 'peer:';
+		if (peerAddr.startsWith('master:') || peerAddr.startsWith('peer:')) {
+			return peerAddr;
+		}
+		if (masterPubHint) {
+			return resolveCanonicalVolumeKey(peerAddr, masterPubHint);
+		}
+		// Establish reactive dependency on profile updates
+		void this.account.profilesVersion;
+		const prof = this.account.getProfile(peerAddr);
+		if (prof?.master_pub) {
+			return `master:${prof.master_pub}`;
+		}
+		const roomPeer = this.room.peers.get(peerAddr);
+		if (roomPeer?.masterPub) {
+			return `master:${roomPeer.masterPub}`;
+		}
+		for (const sess of this.chat.sessions.values()) {
+			if (sess.isDM && (sess.peerAddr === peerAddr || sess.id === peerAddr) && sess.peerMasterPub) {
+				return `master:${sess.peerMasterPub}`;
+			}
+		}
+		try {
+			const unified = this.unifiedPeers();
+			for (const u of unified) {
+				if (u.id === peerAddr || u.transportPub === peerAddr || u.sessions.includes(peerAddr)) {
+					if (u.masterPub) return `master:${u.masterPub}`;
+					if (u.sessions[0]) return `peer:${u.sessions[0]}`;
+				}
+			}
+		} catch {}
+		return `peer:${peerAddr}`;
 	}
 
-	setPeerGain(peerAddr: string, gain: number) {
-		this.calls.setPeerGain(peerAddr, gain);
+	getPeerGain(peerAddr: string, masterPubHint?: string | null): number {
+		void this.account.profilesVersion;
+		return this.calls.getPeerGain(peerAddr, masterPubHint);
 	}
 
-	togglePeerMute(peerAddr: string) {
-		this.calls.togglePeerMute(peerAddr);
+	setPeerGain(peerAddr: string, gain: number, masterPubHint?: string | null) {
+		this.calls.setPeerGain(peerAddr, gain, masterPubHint);
 	}
 
-	resetPeerGain(peerAddr: string) {
-		this.calls.resetPeerGain(peerAddr);
+	togglePeerMute(peerAddr: string, masterPubHint?: string | null) {
+		this.calls.togglePeerMute(peerAddr, masterPubHint);
+	}
+
+	resetPeerGain(peerAddr: string, masterPubHint?: string | null) {
+		this.calls.resetPeerGain(peerAddr, masterPubHint);
+	}
+
+	resetAllCallPeerGains() {
+		for (const p of this.calls.callParticipants.values()) {
+			if (!p.isLocal) {
+				this.calls.resetPeerGain(p.peerAddr, p.masterPub);
+			}
+		}
+	}
+
+	async requestMicPermissionAndRefresh(): Promise<boolean> {
+		const res = await this.calls.repromptBrowserMic(
+			this.client,
+			this.room.me,
+			this.devices.getAudioConstraintsOptions('')
+		);
+		await this.devices.refreshDevices();
+		return res.ok;
+	}
+
+	async requestBrowserMicRePrompt(): Promise<{ ok: boolean; lockedSingleDevice?: boolean }> {
+		const prevDeviceId = this.devices.activeAudioInputDeviceId;
+		this.devices.setSelectedAudioInput('');
+		const res = await this.calls.repromptBrowserMic(
+			this.client,
+			this.room.me,
+			this.devices.getAudioConstraintsOptions('')
+		);
+		const list = await this.devices.refreshDevices();
+		const lockedSingleDevice = Boolean(
+			res.ok &&
+				prevDeviceId &&
+				res.activeDeviceId === prevDeviceId &&
+				list.audioInputs.filter((d) => d.deviceId && d.deviceId !== 'default').length <= 1
+		);
+		return { ok: res.ok, lockedSingleDevice };
+	}
+
+	getDebugAudioState() {
+		const peerGainsObj: Record<string, number> = {};
+		for (const [k, v] of this.calls.peerGains.entries()) {
+			peerGainsObj[k] = v;
+		}
+		return {
+			micEnabled: this.calls.micEnabled,
+			micGain: this.devices.micGain,
+			localRmsLevel: this.calls.getLocalRmsLevel(),
+			selectedAudioInputId: this.devices.selectedAudioInputId,
+			effectiveAudioInputId: this.devices.effectiveAudioInputId,
+			selectedAudioOutputId: this.devices.selectedAudioOutputId,
+			effectiveAudioOutputId: this.devices.effectiveAudioOutputId,
+			activeAudioInputLabel: this.devices.activeAudioInputLabel,
+			activeRawTrackId: this.calls.getActiveRawAudioTrack()?.id || null,
+			peerGains: peerGainsObj
+		};
 	}
 
 	// ---- Messaging & Attachments ----
@@ -1202,36 +1340,47 @@ export class CotillaStore {
 		return { scopeID: this.room.roomID || '', isDM: false };
 	}
 
-	async joinVoiceCall(targetOverride?: CallTarget) {
+	async joinVoiceCall(targetOverride?: CallTarget, opts?: JoinCallOptions) {
 		const target = targetOverride || this.currentCallTarget();
 		if (!target.isDM && this.room.isEvicted) {
 			notifications.notifyError('You have been evicted from the group channel.');
 			return;
 		}
-		await this.calls.joinCall(this.client, this.room.me, target);
+		await this.calls.joinCall(this.client, this.room.me, target, {
+			autoEnableMic: opts?.autoEnableMic ?? true,
+			audioOpts: opts?.audioOpts ?? this.devices.getAudioConstraintsOptions()
+		});
 		if (this.calls.callJoined) {
 			ui.showCallStage = true;
 		}
 	}
 
-	async joinGroupCall() {
+	async joinGroupCall(opts?: JoinCallOptions) {
 		if (this.room.isEvicted) {
 			notifications.notifyError('You have been evicted from the group channel.');
 			return;
 		}
 		this.chat.switchSession('main');
 		if (!this.calls.callJoined || this.calls.callIsDM) {
-			await this.calls.joinCall(this.client, this.room.me, {
-				scopeID: this.room.roomID || '',
-				isDM: false
-			});
+			await this.calls.joinCall(
+				this.client,
+				this.room.me,
+				{
+					scopeID: this.room.roomID || '',
+					isDM: false
+				},
+				{
+					autoEnableMic: opts?.autoEnableMic ?? true,
+					audioOpts: opts?.audioOpts ?? this.devices.getAudioConstraintsOptions()
+				}
+			);
 		}
 		if (this.calls.callJoined) {
 			ui.showCallStage = true;
 		}
 	}
 
-	async joinDMCall(peerAddr?: string) {
+	async joinDMCall(peerAddr?: string, opts?: JoinCallOptions) {
 		const sess = peerAddr
 			? this.chat.sessions.get(peerAddr)
 			: this.chat.sessions.get(this.chat.activeSessionId);
@@ -1250,18 +1399,28 @@ export class CotillaStore {
 			} catch {}
 		}
 		this.chat.switchSession(sess.id);
-		await this.calls.joinCall(this.client, this.room.me, {
-			scopeID: sess.roomID,
-			isDM: true,
-			peerAddr: sess.peerAddr || sess.id
-		});
+		await this.calls.joinCall(
+			this.client,
+			this.room.me,
+			{
+				scopeID: sess.roomID,
+				isDM: true,
+				peerAddr: sess.peerAddr || sess.id
+			},
+			{
+				autoEnableMic: opts?.autoEnableMic ?? true,
+				audioOpts: opts?.audioOpts ?? this.devices.getAudioConstraintsOptions()
+			}
+		);
 		if (this.calls.callJoined) {
 			ui.showCallStage = true;
 		}
 	}
 
 	leaveVoiceCall() {
+		const scopeID = this.calls.callScopeID;
 		this.calls.leaveCall(this.client);
+		ui.clearTransientCallLayout(scopeID);
 		ui.showCallStage = false;
 		ui.exitFullscreen();
 	}

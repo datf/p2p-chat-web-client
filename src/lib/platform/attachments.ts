@@ -8,6 +8,8 @@ export function mediaStream(
 	node: HTMLMediaElement,
 	options: MediaStreamActionOptions = {}
 ) {
+	let appliedSinkId: string = typeof (node as any).sinkId === 'string' ? (node as any).sinkId : '';
+
 	function apply(opts: MediaStreamActionOptions) {
 		const targetStream = opts.stream || null;
 		if (node.srcObject !== targetStream) {
@@ -23,10 +25,17 @@ export function mediaStream(
 			} catch {}
 		}
 
-		if (opts.sinkId && typeof (node as any).setSinkId === 'function') {
-			(node as any).setSinkId(opts.sinkId).catch((err: unknown) => {
-				console.warn('Failed to set sinkId on media element', err);
-			});
+		if (opts.sinkId !== undefined && typeof (node as any).setSinkId === 'function') {
+			const desiredSinkId = opts.sinkId ?? '';
+			const currentSinkId =
+				typeof (node as any).sinkId === 'string' ? (node as any).sinkId : appliedSinkId;
+			if (desiredSinkId !== currentSinkId && desiredSinkId !== appliedSinkId) {
+				appliedSinkId = desiredSinkId;
+				(node as any).setSinkId(desiredSinkId).catch((err: unknown) => {
+					appliedSinkId = typeof (node as any).sinkId === 'string' ? (node as any).sinkId : '';
+					console.warn('Failed to set sinkId on media element', err);
+				});
+			}
 		}
 	}
 

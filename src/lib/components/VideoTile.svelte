@@ -9,8 +9,10 @@
 		compact?: boolean;
 		gain?: number;
 		fitMode?: VideoFitMode;
+		clickLabel?: string;
 		onclick?: () => void;
 		onopenmenu?: (coords: { x: number; y: number }) => void;
+		onopenvolumepopover?: (coords: { x: number; y: number }) => void;
 	}
 
 	let {
@@ -19,8 +21,10 @@
 		compact = false,
 		gain = 1,
 		fitMode = 'contain',
+		clickLabel = 'Switch call view',
 		onclick,
-		onopenmenu
+		onopenmenu,
+		onopenvolumepopover
 	}: Props = $props();
 
 	let videoBadgeLabel = $derived.by(() => {
@@ -67,6 +71,18 @@
 		}
 	}
 
+	function handleVolumeBadgeClick(e: MouseEvent) {
+		e.stopPropagation();
+		e.preventDefault();
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const coords = { x: rect.left, y: rect.bottom + 6 };
+		if (onopenvolumepopover) {
+			onopenvolumepopover(coords);
+		} else if (onopenmenu) {
+			onopenmenu(coords);
+		}
+	}
+
 	let containerClasses = $derived.by(() => {
 		const base =
 			'relative rounded-2xl overflow-hidden bg-surface-container-low flex items-center justify-center group shadow-md transition-all duration-300 w-full h-full select-none';
@@ -80,7 +96,21 @@
 	});
 </script>
 
-{#snippet tileContent()}
+<div
+	data-tile-id={view.id}
+	data-tile-kind={view.kind}
+	data-peer-addr={view.peerAddr}
+	data-speaking={view.isSpeaking ? 'true' : 'false'}
+	data-pinned={pinned ? 'true' : 'false'}
+	data-peer-gain={gain.toFixed(2)}
+	class="{containerClasses} {onclick ? 'hover:brightness-105' : ''}"
+	oncontextmenu={handleContextMenu}
+	onpointerdown={handlePointerDown}
+	onpointerup={handlePointerUpOrLeave}
+	onpointerleave={handlePointerUpOrLeave}
+	role="region"
+	aria-label="{view.title} media tile"
+>
 	<!-- Video Stream when active (audio rendered persistently in CallAudioSink) -->
 	{#if view.hasVideo && view.stream}
 		<video
@@ -88,12 +118,12 @@
 			autoplay
 			playsinline
 			muted={true}
-			class="absolute inset-0 w-full h-full bg-black {fitMode === 'cover' ? 'object-cover' : 'object-contain'} {view.isLocal && view.kind !== 'screen' ? 'scale-x-[-1]' : ''}"
+			class="absolute inset-0 w-full h-full bg-black pointer-events-none {fitMode === 'cover' ? 'object-cover' : 'object-contain'} {view.isLocal && view.kind !== 'screen' ? 'scale-x-[-1]' : ''}"
 		></video>
 		<div class="absolute inset-0 bg-gradient-to-t from-surface-container-lowest/80 via-transparent to-transparent pointer-events-none"></div>
 	{:else}
 		<!-- Acoustic Avatar when Camera is off -->
-		<div class="flex flex-col items-center justify-center gap-2 p-2 select-none w-full">
+		<div class="flex flex-col items-center justify-center gap-2 p-2 select-none w-full pointer-events-none">
 			<div
 				class="relative {compact ? 'w-10 h-10' : 'w-16 h-16'} rounded-full flex items-center justify-center bg-surface-container-high transition-transform duration-300 {view.isSpeaking
 					? 'scale-105 glow-speaking ring-2 ring-primary'
@@ -124,23 +154,36 @@
 		</div>
 	{/if}
 
+	<!-- Semantic full-bleed click surface (sibling of overlay buttons so zero nested <button>s exist!) -->
+	{#if onclick}
+		<button
+			type="button"
+			data-tile-click-surface={view.id}
+			class="absolute inset-0 z-10 w-full h-full bg-transparent cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary"
+			aria-label={`${view.title}: ${clickLabel}`}
+			title={clickLabel}
+			{onclick}
+		></button>
+	{/if}
+
 	<!-- Pinned Badge Indicator -->
 	{#if pinned}
-		<div class="absolute top-2 left-2 z-10 flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-container-highest/90 border border-pinned/40 text-pinned text-[10px] font-headline font-semibold shadow-md backdrop-blur-md">
+		<div class="absolute top-2 left-2 z-20 flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-container-highest/90 border border-pinned/40 text-pinned text-[10px] font-headline font-semibold shadow-md backdrop-blur-md pointer-events-none">
 			<Icon name="push_pin" class="text-[13px]" />
 			<span>PINNED</span>
 		</div>
 	{/if}
 
-	<!-- Custom Gain / Muted Indicator Badge (when gain is not 100%) -->
+	<!-- Custom Gain / Muted Indicator Badge (sibling at z-20, never nested in tile click button) -->
 	{#if !view.isLocal && gain !== 1}
 		<button
 			type="button"
-			class="absolute top-2 {pinned ? 'left-20' : 'left-2'} z-10 flex items-center gap-1 px-2 py-0.5 rounded-full {gain === 0
+			data-tile-volume-badge={view.peerAddr}
+			class="absolute top-2 {pinned ? 'left-20' : 'left-2'} z-20 flex items-center gap-1 px-2 py-0.5 rounded-full {gain === 0
 				? 'bg-error-container/80 text-error border-error/30'
 				: 'bg-surface-container-highest/90 text-primary border-primary/30'} border text-[10px] font-code font-semibold shadow-md backdrop-blur-md pointer-events-auto cursor-pointer"
-			onclick={handleMenuButtonClick}
-			title="Volume: {Math.round(gain * 100)}%"
+			onclick={handleVolumeBadgeClick}
+			title="Volume: {Math.round(gain * 100)}% (click to adjust)"
 		>
 			<Icon name={gain === 0 ? 'volume_off' : gain > 1 ? 'volume_up' : 'volume_down'} class="text-[12px]" />
 			<span>{gain === 0 ? 'MUTED' : `${Math.round(gain * 100)}%`}</span>
@@ -151,6 +194,7 @@
 	{#if onopenmenu}
 		<button
 			type="button"
+			data-tile-menu-btn={view.id}
 			class="absolute top-2 right-2 z-20 w-7 h-7 rounded-full flex items-center justify-center bg-surface-container-lowest/80 backdrop-blur-md text-on-surface hover:text-primary hover:bg-surface-container-high transition-all shadow-sm border border-white/10 opacity-70 group-hover:opacity-100 cursor-pointer pointer-events-auto"
 			onclick={handleMenuButtonClick}
 			title="Participant options & volume"
@@ -162,7 +206,7 @@
 
 	<!-- Top-Right Audio Waveform when Speaking -->
 	{#if view.isSpeaking}
-		<div class="absolute top-2 {onopenmenu ? 'right-10' : 'right-2'} flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-container-lowest/85 backdrop-blur-md shadow-sm border border-primary/20 z-10">
+		<div class="absolute top-2 {onopenmenu ? 'right-10' : 'right-2'} flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-container-lowest/85 backdrop-blur-md shadow-sm border border-primary/20 z-20 pointer-events-none">
 			<span class="w-0.5 h-2.5 bg-primary rounded-full animate-audio-bar-1"></span>
 			<span class="w-0.5 h-4 bg-primary rounded-full animate-audio-bar-2"></span>
 			<span class="w-0.5 h-2 bg-primary rounded-full animate-audio-bar-3"></span>
@@ -171,8 +215,8 @@
 	{/if}
 
 	<!-- Bottom Info Bar -->
-	<div class="absolute bottom-2 left-2 right-2 flex items-center justify-between pointer-events-none z-10">
-		<div class="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-surface-container-lowest/85 backdrop-blur-md pointer-events-auto border border-white/5 max-w-[80%]">
+	<div class="absolute bottom-2 left-2 right-2 flex items-center justify-between pointer-events-none z-20">
+		<div class="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-surface-container-lowest/85 backdrop-blur-md border border-white/5 max-w-[80%]">
 			<span class="w-1.5 h-1.5 rounded-full shrink-0 {view.isSpeaking ? 'bg-primary' : 'bg-outline'}"></span>
 			<span class="font-headline {compact ? 'text-[10px]' : 'text-xs'} text-on-surface font-semibold truncate">{view.title}</span>
 			{#if view.kind === 'participant'}
@@ -186,41 +230,9 @@
 		</div>
 
 		{#if !compact}
-			<div class="hidden sm:flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-container-highest/80 backdrop-blur-sm text-on-surface-variant font-code text-[10px] pointer-events-auto">
+			<div class="hidden sm:flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-container-highest/80 backdrop-blur-sm text-on-surface-variant font-code text-[10px]">
 				<span>{videoBadgeLabel}</span>
 			</div>
 		{/if}
 	</div>
-{/snippet}
-
-{#if onclick}
-	<button
-		type="button"
-		data-tile-id={view.id}
-		data-tile-kind={view.kind}
-		data-peer-addr={view.peerAddr}
-		{onclick}
-		oncontextmenu={handleContextMenu}
-		onpointerdown={handlePointerDown}
-		onpointerup={handlePointerUpOrLeave}
-		onpointerleave={handlePointerUpOrLeave}
-		class="{containerClasses} cursor-pointer hover:brightness-105 active:scale-[0.99] text-left p-0"
-	>
-		{@render tileContent()}
-	</button>
-{:else}
-	<div
-		data-tile-id={view.id}
-		data-tile-kind={view.kind}
-		data-peer-addr={view.peerAddr}
-		class={containerClasses}
-		oncontextmenu={handleContextMenu}
-		onpointerdown={handlePointerDown}
-		onpointerup={handlePointerUpOrLeave}
-		onpointerleave={handlePointerUpOrLeave}
-		role="region"
-		aria-label="{view.title} media tile"
-	>
-		{@render tileContent()}
-	</div>
-{/if}
+</div>

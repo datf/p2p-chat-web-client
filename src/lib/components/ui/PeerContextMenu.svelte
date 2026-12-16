@@ -5,7 +5,7 @@
 	let menuEl: HTMLDivElement | null = $state(null);
 	let target = $derived(ui.peerContextMenu);
 
-	let gain = $derived(target ? cotilla.getPeerGain(target.peerAddr) : 1);
+	let gain = $derived(target ? cotilla.getPeerGain(target.peerAddr, target.masterPub) : 1);
 	let percent = $derived(Math.round(gain * 100));
 
 	let isPeerInRoom = $derived(
@@ -20,7 +20,11 @@
 				)
 			: false
 	);
-	let isPinned = $derived(target?.viewId ? ui.pinnedViewId === target.viewId : false);
+	let isPinned = $derived(
+		target?.viewId
+			? ui.getConversationLayout(cotilla.callScopeID).pinnedViewId === target.viewId
+			: false
+	);
 	let fitMode = $derived(target?.viewId ? ui.getTileFitMode(target.viewId) : 'contain');
 
 	// Dynamically clamp menu coordinates inside the viewport
@@ -44,25 +48,25 @@
 		e.stopPropagation();
 		if (!target) return;
 		const val = Number((e.currentTarget as HTMLInputElement).value);
-		cotilla.setPeerGain(target.peerAddr, val / 100);
+		cotilla.setPeerGain(target.peerAddr, val / 100, target.masterPub);
 	}
 
 	function handleToggleMute(e: MouseEvent) {
 		e.stopPropagation();
 		if (!target) return;
-		cotilla.togglePeerMute(target.peerAddr);
+		cotilla.togglePeerMute(target.peerAddr, target.masterPub);
 	}
 
 	function handleResetGain(e: MouseEvent) {
 		e.stopPropagation();
 		if (!target) return;
-		cotilla.resetPeerGain(target.peerAddr);
+		cotilla.resetPeerGain(target.peerAddr, target.masterPub);
 	}
 
 	function handleTogglePin(e: MouseEvent) {
 		e.stopPropagation();
 		if (target?.viewId) {
-			ui.togglePin(target.viewId);
+			ui.togglePin(target.viewId, cotilla.callScopeID);
 		}
 		ui.closePeerContextMenu();
 	}

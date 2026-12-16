@@ -1,5 +1,6 @@
 import { SvelteMap } from 'svelte/reactivity';
-import type { LayoutMode, VideoFitMode } from '../types';
+import type { ConversationLayoutState, LayoutMode, VideoFitMode } from '../types';
+import { createEmptyConversationLayoutState } from '../callViews';
 
 export interface EvictTarget {
 	peer: string;
@@ -63,6 +64,7 @@ class UIStore {
 	showCallStage = $state(false);
 	pinnedViewId = $state<string | null>(null);
 	layoutMode = $state<LayoutMode>('stage');
+	conversationLayouts = new SvelteMap<string, ConversationLayoutState>();
 	mobileSidebarOpen = $state(false);
 	isFullscreen = $state(false);
 	peerContextMenu = $state<PeerContextMenuTarget | null>(null);
@@ -185,11 +187,72 @@ class UIStore {
 		this.peerInfoTarget = null;
 	}
 
-	togglePin(viewId: string) {
+	getConversationLayout(scopeID: string | null | undefined): ConversationLayoutState {
+		const key = scopeID || '__default__';
+		return this.conversationLayouts.get(key) ?? createEmptyConversationLayoutState();
+	}
+
+	setConversationLayout(scopeID: string | null | undefined, next: ConversationLayoutState) {
+		const key = scopeID || '__default__';
+		const prev = this.conversationLayouts.get(key);
+		if (
+			prev &&
+			prev.manualModeOverride === next.manualModeOverride &&
+			prev.pinnedViewId === next.pinnedViewId &&
+			prev.autoFocusedScreenId === next.autoFocusedScreenId &&
+			prev.seenScreenIds.length === next.seenScreenIds.length &&
+			prev.seenScreenIds.every((id, idx) => id === next.seenScreenIds[idx])
+		) {
+			return;
+		}
+		this.conversationLayouts.set(key, next);
+		this.pinnedViewId = next.pinnedViewId;
+	}
+
+	setConversationLayoutMode(scopeID: string | null | undefined, mode: LayoutMode) {
+		const cur = this.getConversationLayout(scopeID);
+		const next: ConversationLayoutState = {
+			...cur,
+			manualModeOverride: mode,
+			pinnedViewId: mode === 'split' ? null : cur.pinnedViewId
+		};
+		this.setConversationLayout(scopeID, next);
+		this.layoutMode = mode;
+	}
+
+	clearTransientCallLayout(scopeID: string | null | undefined) {
+		if (!scopeID) return;
+		const cur = this.conversationLayouts.get(scopeID);
+		if (!cur) return;
+		this.conversationLayouts.set(scopeID, {
+			...cur,
+			pinnedViewId: null,
+			autoFocusedScreenId: null,
+			seenScreenIds: []
+		});
+		this.pinnedViewId = null;
+	}
+
+	togglePin(viewId: string, scopeID?: string | null) {
+		if (scopeID) {
+			const cur = this.getConversationLayout(scopeID);
+			const nextPin = cur.pinnedViewId === viewId ? null : viewId;
+			this.setConversationLayout(scopeID, {
+				...cur,
+				manualModeOverride: nextPin ? 'stage' : cur.manualModeOverride,
+				pinnedViewId: nextPin
+			});
+			return;
+		}
 		this.pinnedViewId = this.pinnedViewId === viewId ? null : viewId;
 	}
 
-	clearPin() {
+	clearPin(scopeID?: string | null) {
+		if (scopeID) {
+			const cur = this.getConversationLayout(scopeID);
+			this.setConversationLayout(scopeID, { ...cur, pinnedViewId: null });
+			return;
+		}
 		this.pinnedViewId = null;
 	}
 
@@ -200,6 +263,7 @@ class UIStore {
 		this.peerInfoTarget = null;
 		this.showCallStage = false;
 		this.pinnedViewId = null;
+		this.conversationLayouts.clear();
 		this.mobileSidebarOpen = false;
 		this.peerContextMenu = null;
 		this.messageContextMenu = null;

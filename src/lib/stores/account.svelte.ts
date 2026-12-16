@@ -53,9 +53,14 @@ export class AccountStore {
 	private vaultPayload: VaultPayload = { active_account_id: '', accounts: {} };
 	private wasmBound = false;
 	private onPairingCompleteCb: ((acct: StoredAccount) => void) | null = null;
+	private onProfileBoundCb: ((masterPub: string, aliases: string[]) => void) | null = null;
 
 	setOnPairingComplete(cb: ((acct: StoredAccount) => void) | null) {
 		this.onPairingCompleteCb = cb;
+	}
+
+	setOnProfileBound(cb: ((masterPub: string, aliases: string[]) => void) | null) {
+		this.onProfileBoundCb = cb;
 	}
 
 	get isClaimed(): boolean {
@@ -231,6 +236,12 @@ export class AccountStore {
 						wasm.resolvePeerTransport?.(roomID, prof.session_pub || '') ||
 						(prof.master_pub ? wasm.resolvePeerTransport?.(roomID, prof.master_pub) : '');
 					if (tp) this.profilesByKey.set(tp, prof);
+					if (prof.master_pub) {
+						const aliases = [prof.session_pub, tp].filter((x): x is string => Boolean(x));
+						if (aliases.length > 0) {
+							this.onProfileBoundCb?.(prof.master_pub, aliases);
+						}
+					}
 					this.profilesVersion++;
 				}
 				if (prof.avatar_hash && !this.avatarsByHash.has(prof.avatar_hash)) {

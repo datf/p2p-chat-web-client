@@ -243,6 +243,196 @@ export interface LocalAudioMixerHandle {
 	destroy: () => void;
 }
 
+export interface LocalAudioChain {
+	track: MediaStreamTrack;
+	stream: MediaStream;
+	setMicGain: (gain: number) => void;
+	getMicGain: () => number;
+	setScreenStream: (screenStream: MediaStream | null) => void;
+	setMicEnabled: (enabled: boolean) => void;
+	destroy: () => void;
+}
+
+/**
+ * Outbound Web Audio chain for local microphone + optional screen audio.
+ * Applies linear manual mic gain (0%..200%) followed by a transparent brickwall peak limiter
+ * downstream of browser AEC/NS, without requiring track replacement when gain changes.
+ */
+export function createLocalAudioChain(
+	micStream?: MediaStream | null,
+	initialMicGain = 1.0,
+	initialScreenStream?: MediaStream | null
+): LocalAudioChain | null {
+	const rawMicTrack = micStream?.getAudioTracks()[0] || null;
+	const initialScreenTrack = initialScreenStream?.getAudioTracks()[0] || null;
+	if (!rawMicTrack && !initialScreenTrack) {
+		return null;
+	}
+
+	let currentGain = Math.max(0, Math.min(2, Math.round(initialMicGain * 100) / 100));
+	let micEnabled = rawMicTrack ? rawMicTrack.enabled : false;
+
+	const fallbackTrack = rawMicTrack || initialScreenTrack!;
+	const fallbackStream =
+		rawMicTrack && micStream ? micStream : initialScreenStream || new MediaStream([fallbackTrack]);
+
+	if (typeof window === 'undefined') {
+		return {
+			track: fallbackTrack,
+			stream: fallbackStream,
+			setMicGain: (g) => {
+				currentGain = Math.max(0, Math.min(2, Math.round(g * 100) / 100));
+			},
+			getMicGain: () => currentGain,
+			setScreenStream: () => {},
+			setMicEnabled: (enabled) => {
+				micEnabled = enabled;
+				if (rawMicTrack) rawMicTrack.enabled = enabled;
+			},
+			destroy: () => {}
+		};
+	}
+
+	const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+	if (!AudioContextClass) {
+		return {
+			track: fallbackTrack,
+			stream: fallbackStream,
+			setMicGain: (g) => {
+				currentGain = Math.max(0, Math.min(2, Math.round(g * 100) / 100));
+			},
+			getMicGain: () => currentGain,
+			setScreenStream: () => {},
+			setMicEnabled: (enabled) => {
+				micEnabled = enabled;
+				if (rawMicTrack) rawMicTrack.enabled = enabled;
+			},
+			destroy: () => {}
+		};
+	}
+
+	try {
+		const ctx = new AudioContextClass();
+		if (ctx.state === 'suspended') {
+			ctx.resume().catch(() => {});
+		}
+
+		const destination = ctx.createMediaStreamDestination();
+		let micSource: MediaStreamAudioSourceNode | null = null;
+		let micGainNode: GainNode | null = null;
+		let limiter: DynamicsCompressorNode | null = null;
+
+		if (rawMicTrack) {
+			micSource = ctx.createMediaStreamSource(new MediaStream([rawMicTrack]));
+			micGainNode = ctx.createGain();
+			micGainNode.gain.setValueAtTime(micEnabled ? currentGain : 0, ctx.currentTime);
+
+			limiter = ctx.createDynamicsCompressor();
+			limiter.threshold.setValueAtTime(-0.5, ctx.currentTime);
+			limiter.knee.setValueAtTime(0, ctx.currentTime);
+			limiter.ratio.setValueAtTime(20, ctx.currentTime);
+			limiter.attack.setValueAtTime(0.001, ctx.currentTime);
+			limiter.release.setValueAtTime(0.05, ctx.currentTime);
+
+			micSource.connect(micGainNode);
+			micGainNode.connect(limiter);
+			limiter.connect(destination);
+		}
+
+		let screenSource: MediaStreamAudioSourceNode | null = null;
+		let screenTrackId: string | null = null;
+
+		function attachScreen(screenStream: MediaStream | null | undefined) {
+			const nextTrack = screenStream?.getAudioTracks()[0] || null;
+			const nextId = nextTrack?.id || null;
+			if (nextId === screenTrackId) return;
+			if (screenSource) {
+				try {
+					screenSource.disconnect();
+				} catch {}
+				screenSource = null;
+			}
+			screenTrackId = nextId;
+			if (nextTrack && ctx.state !== 'closed') {
+				try {
+					screenSource = ctx.createMediaStreamSource(new MediaStream([nextTrack]));
+					screenSource.connect(destination);
+				} catch (e) {
+					console.warn('Failed to attach screen audio to LocalAudioChain', e);
+				}
+			}
+		}
+
+		attachScreen(initialScreenStream);
+
+		const outStream = destination.stream;
+		const outTrack = outStream.getAudioTracks()[0];
+
+		function applyMicGain() {
+			if (!micGainNode || ctx.state === 'closed') return;
+			const target = micEnabled ? currentGain : 0;
+			try {
+				if (ctx.state === 'suspended') {
+					ctx.resume().catch(() => {});
+				}
+				micGainNode.gain.setTargetAtTime(target, ctx.currentTime, 0.015);
+			} catch {
+				micGainNode.gain.value = target;
+			}
+		}
+
+		return {
+			track: outTrack,
+			stream: outStream,
+			setMicGain(gain: number) {
+				currentGain = Math.max(0, Math.min(2, Math.round(gain * 100) / 100));
+				applyMicGain();
+			},
+			getMicGain() {
+				return currentGain;
+			},
+			setScreenStream(screenStream: MediaStream | null) {
+				attachScreen(screenStream);
+			},
+			setMicEnabled(enabled: boolean) {
+				micEnabled = enabled;
+				if (rawMicTrack) rawMicTrack.enabled = enabled;
+				applyMicGain();
+			},
+			destroy() {
+				try {
+					micSource?.disconnect();
+					micGainNode?.disconnect();
+					limiter?.disconnect();
+					screenSource?.disconnect();
+				} catch {}
+				try {
+					outTrack?.stop();
+				} catch {}
+				if (ctx.state !== 'closed') {
+					ctx.close().catch(() => {});
+				}
+			}
+		};
+	} catch (e) {
+		console.warn('Failed to create LocalAudioChain, falling back to raw track', e);
+		return {
+			track: fallbackTrack,
+			stream: fallbackStream,
+			setMicGain: (g) => {
+				currentGain = Math.max(0, Math.min(2, Math.round(g * 100) / 100));
+			},
+			getMicGain: () => currentGain,
+			setScreenStream: () => {},
+			setMicEnabled: (enabled) => {
+				micEnabled = enabled;
+				if (rawMicTrack) rawMicTrack.enabled = enabled;
+			},
+			destroy: () => {}
+		};
+	}
+}
+
 /**
  * Mixes microphone audio with shared screen/tab audio (if present) into a single outgoing MediaStreamTrack.
  */

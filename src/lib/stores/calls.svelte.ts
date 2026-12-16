@@ -1,9 +1,15 @@
 import { SvelteMap } from 'svelte/reactivity';
-import type { AudioProcessorStatus, CallParticipant } from '../types';
+import type { AudioProcessorStatus, CallParticipant, PeerVolumeEntry } from '../types';
 import { formatError, short } from '../utils/format';
-import { createRmsAudioMeter, type RmsMeterHandle } from '../platform/audioAnalyser';
+import {
+	createRmsAudioMeter,
+	SpeakingHysteresis,
+	type RmsMeterHandle
+} from '../platform/audioAnalyser';
 import {
 	combineLocalAudioStreams,
+	createLocalAudioChain,
+	type LocalAudioChain,
 	type LocalAudioMixerHandle
 } from '../platform/audioGain';
 import {
@@ -13,6 +19,7 @@ import {
 } from '../platform/audioProcessing';
 import {
 	acquireAudioStream,
+	acquireAudioStreamWithFallback,
 	acquireScreenStream,
 	acquireVideoStream,
 	audioHardwareConstraintKey,
@@ -24,12 +31,30 @@ import {
 	type ScreenConstraintsOptions,
 	type VideoConstraintsOptions
 } from '../platform/mediaDevices';
+import { loadPeerVolumePrefs, savePeerVolumePrefs } from '../platform/storage';
 import { notifications } from './notifications.svelte';
 
 export interface CallTarget {
 	scopeID: string;
 	isDM: boolean;
 	peerAddr?: string;
+}
+
+export interface JoinCallOptions {
+	autoEnableMic?: boolean;
+	audioOpts?: AudioConstraintsOptions;
+}
+
+export interface SwitchAudioResult {
+	ok: boolean;
+	activeTrackLabel?: string;
+	activeDeviceId?: string;
+	fallbackUsed?: boolean;
+}
+
+export function resolveCanonicalVolumeKey(peerAddr: string, masterPub?: string | null): string {
+	if (masterPub) return `master:${masterPub}`;
+	return `peer:${peerAddr}`;
 }
 
 /** Owns secondary WebRTC call state, local/remote tracks, SFrame call epoch, and speaking meters. */
@@ -51,14 +76,25 @@ export class CallStore {
 	screenStream = $state<MediaStream | null>(null);
 
 	peerGains = new SvelteMap<string, number>();
+	private peerGainTimestamps = new Map<string, number>();
 	private lastNonZeroGains = new Map<string, number>();
+	private peerKeyResolver: ((peerAddr: string, masterPubHint?: string | null) => string) | null = null;
+
+	private localAudioChain: LocalAudioChain | null = null;
 	private localAudioMixer: LocalAudioMixerHandle | null = null;
 	private rawLocalStream: MediaStream | null = null;
 	private rawAudioHardwareKey: string | null = null;
 	private audioPipeline: AudioProcessingPipeline | null = null;
 	private remoteLoopbackStream: MediaStream | null = null;
 	private audioPipelineEpoch = 0;
+	private callJoinGeneration = 0;
+	private micUserToggledDuringJoin = false;
+	private micGain = 1.0;
+	private lastLocalRmsLevel = 0;
+	private localPeerAddr: string | null = null;
+
 	private statusCallback: ((status: AudioProcessorStatus) => void) | null = null;
+	private trackAcquiredCallback: ((track: MediaStreamTrack | null) => void) | null = null;
 	private localScreenStartedAt = 0;
 	private camVideoParams: { maxFramerate?: number; maxWidth?: number; maxHeight?: number } | null = null;
 	private screenVideoParams: { maxFramerate?: number; maxWidth?: number; maxHeight?: number } | null = null;
@@ -66,8 +102,66 @@ export class CallStore {
 	private audioAnalysers = new Map<string, RmsMeterHandle>();
 	private remoteCallPresence = new Map<string, any>();
 
+	constructor() {
+		const saved = loadPeerVolumePrefs();
+		for (const [key, entry] of Object.entries(saved)) {
+			this.peerGains.set(key, entry.gain);
+			this.peerGainTimestamps.set(key, entry.updatedAt);
+			if (entry.gain > 0) {
+				this.lastNonZeroGains.set(key, entry.gain);
+			}
+		}
+	}
+
 	setStatusCallback(cb: ((status: AudioProcessorStatus) => void) | null) {
 		this.statusCallback = cb;
+	}
+
+	setTrackAcquiredCallback(cb: ((track: MediaStreamTrack | null) => void) | null) {
+		this.trackAcquiredCallback = cb;
+	}
+
+	setPeerKeyResolver(fn: ((peerAddr: string, masterPubHint?: string | null) => string) | null) {
+		this.peerKeyResolver = fn;
+	}
+
+	private activeClient: any = null;
+	private activeMe: { address: string } | null = null;
+
+	setLocalMicGain(gain: number) {
+		const clamped = Math.max(0, Math.min(2, Math.round(gain * 100) / 100));
+		this.micGain = clamped;
+		if (this.localAudioChain) {
+			this.localAudioChain.setMicGain(clamped);
+			return;
+		}
+		// Lazily insert LocalAudioChain when user moves gain off unity (1.0) during an active call
+		if (clamped !== 1.0 && this.callJoined && this.rawLocalStream) {
+			const baseStream = this.audioPipeline ? this.audioPipeline.stream : this.rawLocalStream;
+			const chain = createLocalAudioChain(baseStream, clamped, this.screenStream);
+			if (chain) {
+				this.localAudioChain = chain;
+				this.localStream = chain.stream;
+				chain.setMicEnabled(this.micEnabled);
+				void this.syncAudioTrackToClient(this.activeClient);
+				if (this.activeMe?.address && this.micEnabled) {
+					this.setupSpeakingMeter(this.activeMe.address, chain.stream);
+				}
+				this.syncLocalCallParticipant(this.activeMe);
+			}
+		}
+	}
+
+	getLocalMicGain(): number {
+		return this.micGain;
+	}
+
+	getLocalRmsLevel(): number {
+		return this.lastLocalRmsLevel;
+	}
+
+	getActiveRawAudioTrack(): MediaStreamTrack | null {
+		return this.rawLocalStream?.getAudioTracks()[0] || null;
 	}
 
 	setRemoteLoopbackStream(stream: MediaStream | null) {
@@ -75,35 +169,110 @@ export class CallStore {
 		this.audioPipeline?.updateLoopbackStream(stream);
 	}
 
-	getPeerGain(peerAddr: string): number {
-		return this.peerGains.get(peerAddr) ?? 1.0;
+	resolveVolumeKey(peerAddr: string, masterPubHint?: string | null): string {
+		if (peerAddr.startsWith('master:') || peerAddr.startsWith('peer:')) {
+			return peerAddr;
+		}
+		if (this.peerKeyResolver) {
+			return this.peerKeyResolver(peerAddr, masterPubHint);
+		}
+		return resolveCanonicalVolumeKey(peerAddr, masterPubHint);
 	}
 
-	setPeerGain(peerAddr: string, gain: number) {
+	private persistMasterPeerVolumes() {
+		const out: Record<string, PeerVolumeEntry> = {};
+		for (const [key, gain] of this.peerGains.entries()) {
+			if (!key.startsWith('master:')) continue;
+			out[key] = {
+				gain,
+				updatedAt: this.peerGainTimestamps.get(key) ?? Date.now()
+			};
+		}
+		savePeerVolumePrefs(out);
+	}
+
+	getPeerGain(peerAddr: string, masterPubHint?: string | null): number {
+		const key = this.resolveVolumeKey(peerAddr, masterPubHint);
+		const direct = this.peerGains.get(key);
+		if (direct !== undefined) return direct;
+		if (key.startsWith('master:')) {
+			const fallback = this.peerGains.get(`peer:${peerAddr}`);
+			if (fallback !== undefined) return fallback;
+		}
+		return 1.0;
+	}
+
+	setPeerGain(peerAddr: string, gain: number, masterPubHint?: string | null) {
+		const key = this.resolveVolumeKey(peerAddr, masterPubHint);
 		const clamped = Math.max(0, Math.min(2, Math.round(gain * 100) / 100));
-		this.peerGains.set(peerAddr, clamped);
+		this.peerGains.set(key, clamped);
+		this.peerGainTimestamps.set(key, Date.now());
 		if (clamped > 0) {
-			this.lastNonZeroGains.set(peerAddr, clamped);
+			this.lastNonZeroGains.set(key, clamped);
+		}
+		if (key.startsWith('master:')) {
+			// Remove any stale ephemeral alias for this peerAddr
+			this.peerGains.delete(`peer:${peerAddr}`);
+			this.persistMasterPeerVolumes();
 		}
 	}
 
-	togglePeerMute(peerAddr: string) {
-		const current = this.getPeerGain(peerAddr);
+	migratePeerGainToMaster(ephemeralAddrs: string[], masterPub: string) {
+		if (!masterPub) return;
+		const masterKey = `master:${masterPub}`;
+		const hasExistingMaster = this.peerGains.has(masterKey);
+		let migrated = false;
+
+		for (const addr of ephemeralAddrs) {
+			if (!addr) continue;
+			const ephKey = `peer:${addr}`;
+			const ephGain = this.peerGains.get(ephKey);
+			if (ephGain !== undefined) {
+				if (!hasExistingMaster && !migrated) {
+					this.peerGains.set(masterKey, ephGain);
+					this.peerGainTimestamps.set(masterKey, Date.now());
+					if (ephGain > 0) {
+						this.lastNonZeroGains.set(masterKey, ephGain);
+					}
+					migrated = true;
+				}
+				this.peerGains.delete(ephKey);
+				this.peerGainTimestamps.delete(ephKey);
+			}
+		}
+
+		if (migrated) {
+			this.persistMasterPeerVolumes();
+		}
+	}
+
+	togglePeerMute(peerAddr: string, masterPubHint?: string | null) {
+		const key = this.resolveVolumeKey(peerAddr, masterPubHint);
+		const current = this.getPeerGain(peerAddr, masterPubHint);
 		if (current === 0) {
-			const restore = this.lastNonZeroGains.get(peerAddr) ?? 1.0;
-			this.setPeerGain(peerAddr, restore);
+			const restore = this.lastNonZeroGains.get(key) ?? 1.0;
+			this.setPeerGain(peerAddr, restore, masterPubHint);
 		} else {
-			this.setPeerGain(peerAddr, 0);
+			this.setPeerGain(peerAddr, 0, masterPubHint);
 		}
 	}
 
-	resetPeerGain(peerAddr: string) {
-		this.setPeerGain(peerAddr, 1.0);
+	resetPeerGain(peerAddr: string, masterPubHint?: string | null) {
+		this.setPeerGain(peerAddr, 1.0, masterPubHint);
+	}
+
+	clearEphemeralPeerGains() {
+		for (const key of Array.from(this.peerGains.keys())) {
+			if (!key.startsWith('master:')) {
+				this.peerGains.delete(key);
+				this.peerGainTimestamps.delete(key);
+				this.lastNonZeroGains.delete(key);
+			}
+		}
 	}
 
 	clearPeerGains() {
-		this.peerGains.clear();
-		this.lastNonZeroGains.clear();
+		this.clearEphemeralPeerGains();
 	}
 
 	currentCallOptions() {
@@ -128,7 +297,12 @@ export class CallStore {
 		return null;
 	}
 
-	async joinCall(client: any, me: { address: string } | null, target: CallTarget) {
+	async joinCall(
+		client: any,
+		me: { address: string } | null,
+		target: CallTarget,
+		joinOpts?: JoinCallOptions
+	) {
 		if (!target.scopeID) {
 			notifications.notifyError('No active room to join call.');
 			return;
@@ -142,14 +316,29 @@ export class CallStore {
 			this.leaveCall(client);
 		}
 
+		const gen = ++this.callJoinGeneration;
+		this.micUserToggledDuringJoin = false;
+		this.localPeerAddr = me?.address || null;
+
 		try {
 			this.callJoined = true;
 			this.callScopeID = target.scopeID;
 			this.callIsDM = target.isDM;
 			this.callPeerAddr = target.peerAddr || null;
+			this.activeClient = client;
+			this.activeMe = me;
+
+			// Acquire microphone BEFORE client.joinCall so the initial PortCallCtrl and secondary PCs
+			// start directly with audio enabled (avoiding mid-handshake replaceTrack / double PortCallCtrl).
+			if (joinOpts?.autoEnableMic) {
+				await this.acquireInitialMicForJoin(client, me, target.scopeID, gen, joinOpts.audioOpts);
+				if (gen !== this.callJoinGeneration || !this.callJoined || this.callScopeID !== target.scopeID) {
+					return;
+				}
+			}
 
 			const res = await client.joinCall(target.scopeID, target.isDM, this.currentCallOptions());
-			if (!this.callJoined || this.callScopeID !== target.scopeID) {
+			if (gen !== this.callJoinGeneration || !this.callJoined || this.callScopeID !== target.scopeID) {
 				return;
 			}
 
@@ -187,9 +376,78 @@ export class CallStore {
 			this.callTimerInterval = setInterval(() => {
 				this.callDurationSec++;
 			}, 1000);
+
+			if (me?.address && this.micEnabled && this.localStream) {
+				this.setupSpeakingMeter(me.address, this.localStream);
+			}
 		} catch (err: unknown) {
 			this.leaveCallUIOnly(client);
 			notifications.notifyError(`Failed to join call: ${formatError(err)}`);
+		}
+	}
+
+	private async acquireInitialMicForJoin(
+		client: any,
+		me: { address: string } | null,
+		scopeID: string,
+		gen: number,
+		audioOpts?: AudioConstraintsOptions
+	) {
+		const resolvedOpts: AudioConstraintsOptions = audioOpts || {};
+		try {
+			const { stream, fallbackUsed } = await acquireAudioStreamWithFallback(resolvedOpts);
+			if (
+				gen !== this.callJoinGeneration ||
+				!this.callJoined ||
+				this.callScopeID !== scopeID
+			) {
+				stopMediaStream(stream);
+				return;
+			}
+
+			this.rawLocalStream = stream;
+			this.rawAudioHardwareKey = audioHardwareConstraintKey(
+				fallbackUsed ? { ...resolvedOpts, deviceId: undefined } : resolvedOpts
+			);
+			const wantEnabled = !this.micUserToggledDuringJoin;
+			this.micEnabled = wantEnabled;
+
+			const audioTrack = stream.getAudioTracks()[0] || null;
+			if (audioTrack) {
+				audioTrack.enabled = wantEnabled;
+				audioTrack.onended = () => {
+					void this.handleLocalAudioEnded(client, me);
+				};
+			}
+
+			if (fallbackUsed) {
+				notifications.notifyInfo('Selected microphone unavailable; switched to system default.');
+			}
+
+			// Prepare outbound track & attach to client BEFORE client.joinCall() opens secondary PCs
+			const needsGainChain = this.micGain !== 1.0 || Boolean(this.screenStream?.getAudioTracks().length);
+			const nextChain = needsGainChain ? createLocalAudioChain(stream, this.micGain, this.screenStream) : null;
+			this.localAudioChain = nextChain;
+			this.localStream = nextChain ? nextChain.stream : stream;
+			this.setMicTracksEnabled(wantEnabled);
+			const outboundTrack = wantEnabled ? (nextChain ? nextChain.track : audioTrack) : null;
+			if (client) {
+				await client.setLocalMediaTracks({ audioTrack: outboundTrack });
+			}
+			await createAudioProcessingPipeline(stream, {
+				noiseSuppressionMode: resolvedOpts.noiseSuppressionMode ?? 'builtin',
+				echoCancellationMode: resolvedOpts.echoCancellationMode ?? 'builtin',
+				onStatusChange: (s) => this.statusCallback?.(s)
+			});
+			this.trackAcquiredCallback?.(audioTrack);
+		} catch (err: unknown) {
+			if (gen !== this.callJoinGeneration || !this.callJoined || this.callScopeID !== scopeID) {
+				return;
+			}
+			this.micEnabled = false;
+			notifications.notifyInfo(
+				`Joined call muted (microphone unavailable: ${formatError(err)})`
+			);
 		}
 	}
 
@@ -203,6 +461,8 @@ export class CallStore {
 	}
 
 	leaveCallUIOnly(client?: any) {
+		this.callJoinGeneration++;
+		this.micUserToggledDuringJoin = false;
 		this.callJoined = false;
 		this.callScopeID = null;
 		this.callIsDM = false;
@@ -212,6 +472,7 @@ export class CallStore {
 		this.camEnabled = false;
 		this.screenSharing = false;
 		this.localScreenStartedAt = 0;
+		this.lastLocalRmsLevel = 0;
 
 		if (this.callTimerInterval) {
 			clearInterval(this.callTimerInterval);
@@ -253,6 +514,7 @@ export class CallStore {
 		this.callParticipants.clear();
 		this.remoteCallPresence.clear();
 		this.activeSpeakerAddr = null;
+		this.trackAcquiredCallback?.(null);
 	}
 
 	private clearTrackEndHandler(stream: MediaStream | null) {
@@ -266,6 +528,7 @@ export class CallStore {
 
 	syncLocalCallParticipant(me: { address: string } | null) {
 		if (!me) return;
+		this.localPeerAddr = me.address;
 		const existing = this.callParticipants.get(me.address);
 		this.callParticipants.set(me.address, {
 			peerAddr: me.address,
@@ -285,16 +548,30 @@ export class CallStore {
 	}
 
 	private async syncAudioTrackToClient(client: any) {
-		if (this.localAudioMixer) {
-			this.localAudioMixer.destroy();
-			this.localAudioMixer = null;
+		const hasScreenAudio = Boolean(this.screenStream?.getAudioTracks().length);
+		let audioTrack: MediaStreamTrack | null = null;
+
+		if (this.localAudioChain) {
+			this.localAudioChain.setMicEnabled(this.micEnabled);
+			this.localAudioChain.setScreenStream(this.screenStream);
+			if (this.micEnabled || hasScreenAudio) {
+				audioTrack = this.localAudioChain.track;
+			}
+			if (this.localAudioMixer) {
+				this.localAudioMixer.destroy();
+				this.localAudioMixer = null;
+			}
+		} else {
+			if (this.localAudioMixer) {
+				this.localAudioMixer.destroy();
+				this.localAudioMixer = null;
+			}
+			const micStream = this.micEnabled ? this.localStream : null;
+			const combined = combineLocalAudioStreams(micStream, this.screenStream);
+			this.localAudioMixer = combined;
+			audioTrack = combined?.track || null;
 		}
 
-		const micStream = this.micEnabled ? this.localStream : null;
-		const combined = combineLocalAudioStreams(micStream, this.screenStream);
-		this.localAudioMixer = combined;
-
-		const audioTrack = combined?.track || null;
 		if (client) {
 			await client.setLocalMediaTracks({ audioTrack });
 		}
@@ -360,6 +637,10 @@ export class CallStore {
 	private teardownLocalMicStream() {
 		this.audioPipelineEpoch++;
 		this.rawAudioHardwareKey = null;
+		if (this.localAudioChain) {
+			this.localAudioChain.destroy();
+			this.localAudioChain = null;
+		}
 		if (this.audioPipeline) {
 			this.audioPipeline.destroy();
 			this.audioPipeline = null;
@@ -378,7 +659,12 @@ export class CallStore {
 		try {
 			this.rawLocalStream?.getAudioTracks().forEach((t) => (t.enabled = enabled));
 		} catch {}
-		if (this.localStream && this.localStream !== this.rawLocalStream) {
+		this.localAudioChain?.setMicEnabled(enabled);
+		if (
+			this.localStream &&
+			this.localStream !== this.rawLocalStream &&
+			this.localStream !== this.localAudioChain?.stream
+		) {
 			try {
 				this.localStream.getAudioTracks().forEach((t) => (t.enabled = enabled));
 			} catch {}
@@ -404,24 +690,34 @@ export class CallStore {
 		const epoch = ++this.audioPipelineEpoch;
 		const raw = this.rawLocalStream;
 		if (!raw) return;
+		this.activeClient = client;
+		this.activeMe = me;
 
 		const nsMode = options.noiseSuppressionMode ?? 'builtin';
 		const ecMode = options.echoCancellationMode ?? 'builtin';
 		const needsNeural = requiresNeuralAudioPipeline(nsMode, ecMode);
+		const needsGainChain = this.micGain !== 1.0 || Boolean(this.screenStream?.getAudioTracks().length);
 
 		if (!needsNeural) {
 			if (this.audioPipeline) {
 				this.audioPipeline.destroy();
 				this.audioPipeline = null;
 			}
-			if (this.localStream && this.localStream !== raw) {
-				stopMediaStream(this.localStream);
-			}
-			this.localStream = raw;
+			const oldChain = this.localAudioChain;
+			const nextChain = needsGainChain ? createLocalAudioChain(raw, this.micGain, this.screenStream) : null;
+			this.localAudioChain = nextChain;
+			this.localStream = nextChain ? nextChain.stream : raw;
 			this.setMicTracksEnabled(this.micEnabled);
 			await this.syncAudioTrackToClient(client);
-			if (me?.address && this.micEnabled) {
-				this.setupSpeakingMeter(me.address, raw);
+			if (oldChain && oldChain !== nextChain) {
+				oldChain.destroy();
+			}
+			if (me?.address) {
+				if (this.micEnabled && this.localStream) {
+					this.setupSpeakingMeter(me.address, this.localStream);
+				} else {
+					this.stopSpeakingMeter(me.address);
+				}
 			}
 			this.syncLocalCallParticipant(me);
 
@@ -461,15 +757,17 @@ export class CallStore {
 		}
 		this.audioPipeline = pipeline;
 
-		const oldLocal = this.localStream;
-		this.localStream = pipeline.stream;
-		if (oldLocal && oldLocal !== raw && oldLocal !== pipeline.stream) {
-			stopMediaStream(oldLocal);
-		}
+		const oldChain = this.localAudioChain;
+		const nextChain = createLocalAudioChain(pipeline.stream, this.micGain, this.screenStream);
+		this.localAudioChain = nextChain;
+		this.localStream = nextChain ? nextChain.stream : pipeline.stream;
 		this.setMicTracksEnabled(this.micEnabled);
 		await this.syncAudioTrackToClient(client);
+		if (oldChain && oldChain !== nextChain) {
+			oldChain.destroy();
+		}
 		if (me?.address) {
-			if (this.micEnabled) {
+			if (this.micEnabled && this.localStream) {
 				this.setupSpeakingMeter(me.address, this.localStream);
 			} else {
 				this.stopSpeakingMeter(me.address);
@@ -493,23 +791,21 @@ export class CallStore {
 
 		if (hardwareChanged) {
 			try {
-				const newRawStream = await acquireAudioStream(options);
+				const { stream: newRawStream } = await acquireAudioStreamWithFallback(options);
 				const oldRawStream = this.rawLocalStream;
-				const oldLocalStream = this.localStream;
 				this.rawLocalStream = newRawStream;
 				this.rawAudioHardwareKey = nextKey;
 				const newTrack = newRawStream.getAudioTracks()[0] || null;
 				if (newTrack) {
+					newTrack.enabled = this.micEnabled;
 					newTrack.onended = () => {
 						void this.handleLocalAudioEnded(client, me);
 					};
 				}
 				this.clearTrackEndHandler(oldRawStream);
 				await this.activateAudioPipeline(client, me, options);
-				if (oldLocalStream && oldLocalStream !== oldRawStream && oldLocalStream !== this.localStream) {
-					stopMediaStream(oldLocalStream);
-				}
 				stopMediaStream(oldRawStream);
+				this.trackAcquiredCallback?.(newTrack);
 			} catch (err: unknown) {
 				console.warn('Failed to re-acquire microphone for updated audio constraints', err);
 				await this.applyConstraintsToRawTrack(options);
@@ -527,6 +823,7 @@ export class CallStore {
 		target: CallTarget,
 		audioOpts?: string | AudioConstraintsOptions
 	) {
+		this.micUserToggledDuringJoin = true;
 		if (!this.callJoined) {
 			await this.joinCall(client, me, target);
 			if (!this.callJoined) return;
@@ -536,9 +833,11 @@ export class CallStore {
 			try {
 				const resolvedOpts: AudioConstraintsOptions =
 					typeof audioOpts === 'string' ? { deviceId: audioOpts } : audioOpts || {};
-				const stream = await acquireAudioStream(resolvedOpts);
+				const { stream, fallbackUsed } = await acquireAudioStreamWithFallback(resolvedOpts);
 				this.rawLocalStream = stream;
-				this.rawAudioHardwareKey = audioHardwareConstraintKey(resolvedOpts);
+				this.rawAudioHardwareKey = audioHardwareConstraintKey(
+					fallbackUsed ? { ...resolvedOpts, deviceId: undefined } : resolvedOpts
+				);
 				this.micEnabled = true;
 				const audioTrack = stream.getAudioTracks()[0] || null;
 				if (audioTrack) {
@@ -546,7 +845,11 @@ export class CallStore {
 						void this.handleLocalAudioEnded(client, me);
 					};
 				}
+				if (fallbackUsed) {
+					notifications.notifyInfo('Selected microphone unavailable; switched to system default.');
+				}
 				await this.activateAudioPipeline(client, me, resolvedOpts);
+				this.trackAcquiredCallback?.(audioTrack);
 			} catch (err: unknown) {
 				this.micEnabled = false;
 				this.teardownLocalMicStream();
@@ -573,30 +876,146 @@ export class CallStore {
 		if (me?.address) this.stopSpeakingMeter(me.address);
 		await this.syncAudioTrackToClient(client);
 		this.syncLocalCallParticipant(me);
+		this.trackAcquiredCallback?.(null);
 	}
 
+	/**
+	 * Atomic acquire-before-teardown audio input swap with rollback on failure.
+	 * Preserves active micEnabled state, manual micGain, screen audio mixing, and SFrame workers.
+	 */
 	async switchAudioInput(
 		client: any,
 		me: { address: string } | null,
 		audioOpts: string | AudioConstraintsOptions
-	) {
-		if (!this.callJoined || !this.rawLocalStream) return;
-		const wasEnabled = this.micEnabled;
-		this.teardownLocalMicStream();
-		if (me?.address) this.stopSpeakingMeter(me.address);
-		if (!wasEnabled) {
-			this.micEnabled = false;
+	): Promise<SwitchAudioResult> {
+		if (!this.callJoined || !this.rawLocalStream) {
+			return { ok: true };
+		}
+
+		// If muted, release old raw stream so next unmute acquires the newly chosen device without unmuting now
+		if (!this.micEnabled) {
+			this.teardownLocalMicStream();
+			if (me?.address) this.stopSpeakingMeter(me.address);
 			await this.syncAudioTrackToClient(client);
 			this.syncLocalCallParticipant(me);
-			return;
+			this.trackAcquiredCallback?.(null);
+			return { ok: true };
 		}
-		this.micEnabled = false;
-		await this.toggleMic(
-			client,
-			me,
-			{ scopeID: this.callScopeID || '', isDM: this.callIsDM },
-			audioOpts
+
+		const resolvedOpts: AudioConstraintsOptions =
+			typeof audioOpts === 'string' ? { deviceId: audioOpts } : audioOpts || {};
+
+		let newRawStream: MediaStream;
+		let fallbackUsed = false;
+		try {
+			const res = await acquireAudioStreamWithFallback(resolvedOpts);
+			newRawStream = res.stream;
+			fallbackUsed = res.fallbackUsed;
+		} catch (err: unknown) {
+			// Rollback: leave existing working microphone stream completely untouched!
+			notifications.notifyError(`Could not switch microphone: ${formatError(err)}`);
+			return { ok: false };
+		}
+
+		const oldRawStream = this.rawLocalStream;
+		const newTrack = newRawStream.getAudioTracks()[0] || null;
+		if (newTrack) {
+			newTrack.enabled = this.micEnabled;
+			newTrack.onended = () => {
+				void this.handleLocalAudioEnded(client, me);
+			};
+		}
+
+		this.rawLocalStream = newRawStream;
+		this.rawAudioHardwareKey = audioHardwareConstraintKey(
+			fallbackUsed ? { ...resolvedOpts, deviceId: undefined } : resolvedOpts
 		);
+
+		try {
+			await this.activateAudioPipeline(client, me, resolvedOpts);
+		} catch (err: unknown) {
+			// Restore previous raw stream if pipeline activation failed
+			this.rawLocalStream = oldRawStream;
+			stopMediaStream(newRawStream);
+			notifications.notifyError(`Microphone pipeline error: ${formatError(err)}`);
+			return { ok: false };
+		}
+
+		this.clearTrackEndHandler(oldRawStream);
+		stopMediaStream(oldRawStream);
+
+		if (fallbackUsed) {
+			notifications.notifyInfo('Selected microphone unavailable; switched to system default.');
+		}
+
+		this.trackAcquiredCallback?.(newTrack);
+		return {
+			ok: true,
+			activeTrackLabel: newTrack?.label || '',
+			activeDeviceId: newTrack?.getSettings?.().deviceId || '',
+			fallbackUsed
+		};
+	}
+
+	/**
+	 * Stops the active mic track (required on Firefox to re-open the browser chooser) and requests
+	 * a fresh unconstrained microphone stream without a deviceId constraint.
+	 */
+	async repromptBrowserMic(
+		client: any,
+		me: { address: string } | null,
+		audioOpts: AudioConstraintsOptions
+	): Promise<SwitchAudioResult> {
+		const unconstrainedOpts: AudioConstraintsOptions = {
+			...audioOpts,
+			deviceId: undefined
+		};
+
+		if (this.callJoined && this.rawLocalStream) {
+			const wasEnabled = this.micEnabled;
+			this.teardownLocalMicStream();
+			if (me?.address) this.stopSpeakingMeter(me.address);
+
+			try {
+				const stream = await acquireAudioStream(unconstrainedOpts);
+				this.rawLocalStream = stream;
+				this.rawAudioHardwareKey = audioHardwareConstraintKey(unconstrainedOpts);
+				this.micEnabled = wasEnabled;
+				const newTrack = stream.getAudioTracks()[0] || null;
+				if (newTrack) {
+					newTrack.enabled = wasEnabled;
+					newTrack.onended = () => {
+						void this.handleLocalAudioEnded(client, me);
+					};
+				}
+				await this.activateAudioPipeline(client, me, unconstrainedOpts);
+				this.trackAcquiredCallback?.(newTrack);
+				return {
+					ok: true,
+					activeTrackLabel: newTrack?.label || '',
+					activeDeviceId: newTrack?.getSettings?.().deviceId || ''
+				};
+			} catch (err: unknown) {
+				this.micEnabled = false;
+				await this.syncAudioTrackToClient(client);
+				this.syncLocalCallParticipant(me);
+				notifications.notifyError(`Microphone re-prompt failed: ${formatError(err)}`);
+				return { ok: false };
+			}
+		}
+
+		// Not in a live call (or no active mic track): probe once to unlock labels / re-prompt
+		try {
+			const probe = await acquireAudioStream(unconstrainedOpts);
+			const track = probe.getAudioTracks()[0] || null;
+			const label = track?.label || '';
+			const deviceId = track?.getSettings?.().deviceId || '';
+			stopMediaStream(probe);
+			return { ok: true, activeTrackLabel: label, activeDeviceId: deviceId };
+		} catch (err: unknown) {
+			notifications.notifyError(`Microphone permission error: ${formatError(err)}`);
+			return { ok: false };
+		}
 	}
 
 	async toggleCam(
@@ -768,14 +1187,24 @@ export class CallStore {
 		const presence = this.peerPresence(client, scopeID, peerAddr);
 		const existing = this.callParticipants.get(peerAddr);
 
-		const trackMediaStream =
-			typeof window !== 'undefined' && typeof window.MediaStream === 'function'
-				? new window.MediaStream([track])
-				: stream;
-
 		const isScreenTrack = mediaKind === 'screen';
 		const isCamTrack = mediaKind === 'video';
 		const isAudioTrack = !isCamTrack && !isScreenTrack;
+
+		// Reuse existing MediaStream when the exact same track.id fires again (prevents pipeline teardown!)
+		let trackMediaStream: MediaStream | undefined;
+		if (isAudioTrack && existing?.audioStream?.getAudioTracks()[0]?.id === track.id) {
+			trackMediaStream = existing.audioStream;
+		} else if (isCamTrack && existing?.camStream?.getVideoTracks()[0]?.id === track.id) {
+			trackMediaStream = existing.camStream;
+		} else if (isScreenTrack && existing?.screenStream?.getVideoTracks()[0]?.id === track.id) {
+			trackMediaStream = existing.screenStream;
+		} else {
+			trackMediaStream =
+				typeof window !== 'undefined' && typeof window.MediaStream === 'function'
+					? new window.MediaStream([track])
+					: stream;
+		}
 
 		const audioStream = isAudioTrack ? trackMediaStream || existing?.audioStream : existing?.audioStream;
 		const camStream = isCamTrack ? trackMediaStream || existing?.camStream : existing?.camStream;
@@ -803,7 +1232,7 @@ export class CallStore {
 			screenStartedAt
 		});
 
-		if (isAudioTrack && audioStream) {
+		if (isAudioTrack && audioStream && audioStream !== existing?.audioStream) {
 			this.setupSpeakingMeter(peerAddr, audioStream);
 		}
 	}
@@ -849,10 +1278,14 @@ export class CallStore {
 		if (this.activeSpeakerAddr === peerAddr) {
 			this.activeSpeakerAddr = null;
 		}
+		if (peerAddr === this.localPeerAddr) {
+			this.lastLocalRmsLevel = 0;
+		}
 	}
 
 	private setupSpeakingMeter(peerAddr: string, stream: MediaStream) {
 		this.stopSpeakingMeter(peerAddr);
+		const hysteresis = new SpeakingHysteresis();
 
 		const meter = createRmsAudioMeter(stream, (level) => {
 			if (!this.callJoined || !this.callParticipants.has(peerAddr)) {
@@ -860,7 +1293,10 @@ export class CallStore {
 				this.audioAnalysers.delete(peerAddr);
 				return;
 			}
-			const isSpeaking = level > 5;
+			if (peerAddr === this.localPeerAddr) {
+				this.lastLocalRmsLevel = level;
+			}
+			const isSpeaking = hysteresis.update(level, Date.now());
 			const p = this.callParticipants.get(peerAddr);
 			if (p && p.isSpeaking !== isSpeaking) {
 				this.callParticipants.set(peerAddr, { ...p, isSpeaking });

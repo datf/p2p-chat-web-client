@@ -64,7 +64,7 @@ export function buildAudioTrackConstraints(
 	const useBrowserNS = nsMode === 'builtin';
 	const useBrowserEC = ecMode === 'builtin';
 	const useBrowserIsolation = useBrowserNS && (opts.voiceIsolation ?? true);
-	const useBrowserAGC = opts.autoGainControl ?? true;
+	const useBrowserAGC = opts.autoGainControl ?? false;
 	const constraints: Record<string, any> = {
 		echoCancellation: useBrowserEC,
 		noiseSuppression: useBrowserNS,
@@ -98,6 +98,33 @@ export async function acquireAudioStream(
 	const constraints = buildAudioTrackConstraints(optionsOrDeviceId);
 
 	return navigator.mediaDevices.getUserMedia({ audio: constraints });
+}
+
+export interface AcquireAudioResult {
+	stream: MediaStream;
+	fallbackUsed: boolean;
+}
+
+export async function acquireAudioStreamWithFallback(
+	optionsOrDeviceId?: string | AudioConstraintsOptions
+): Promise<AcquireAudioResult> {
+	const opts: AudioConstraintsOptions =
+		typeof optionsOrDeviceId === 'string'
+			? { deviceId: optionsOrDeviceId }
+			: { ...(optionsOrDeviceId || {}) };
+
+	try {
+		const stream = await acquireAudioStream(opts);
+		return { stream, fallbackUsed: false };
+	} catch (err: unknown) {
+		const name = (err as any)?.name || '';
+		if (opts.deviceId && (name === 'OverconstrainedError' || name === 'NotFoundError')) {
+			const fallbackOpts: AudioConstraintsOptions = { ...opts, deviceId: undefined };
+			const stream = await acquireAudioStream(fallbackOpts);
+			return { stream, fallbackUsed: true };
+		}
+		throw err;
+	}
 }
 
 export const VIDEO_RESOLUTION_MAP: Record<string, { width: number; height: number } | null> = {
