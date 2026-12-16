@@ -30,7 +30,7 @@
 		"@types/node": "^26.6.12",
 		"html-minifier-terser": "^7.2.0",
 		"puppeteer-core": "^26.1.0",
-		"svelte": "^5.60.2",
+		"svelte": "^5.61.0",
 		"svelte-check": "^4.8.0",
 		"tailwindcss": "^4.3.0",
 		"typescript": "^6.0.0",
