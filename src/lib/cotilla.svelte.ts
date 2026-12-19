@@ -637,7 +637,7 @@ export class CotillaStore {
 		});
 
 		this.client.on('epochCommit', (ev: any) => {
-			if (ev?.commit?.epoch_id) {
+			if (ev?.commit?.epoch_id && (!ev.commit.room_id || ev.commit.room_id === this.room.roomID)) {
 				this.room.activeEpoch = ev.commit.epoch_id;
 			}
 			this.room.bumpMembership();
@@ -749,7 +749,7 @@ export class CotillaStore {
 
 	connectOverlay() {
 		try {
-			this.client?.connectSignaling?.();
+			this.client?.connectSignaling?.(true);
 		} catch {}
 	}
 
@@ -1765,10 +1765,10 @@ export class CotillaStore {
 
 	joinWithPairingInvite(uriOrPayload: string, deviceLabel: string): { sasCode: string; masterPub: string; expiresAt: number } {
 		this.account.bindWasmCallbacks();
-		this.connectOverlay();
 		if (!this.wasm?.joinWithPairingInvite) throw new Error('WASM pairing API unavailable');
 		const res = JSON.parse(this.wasm.joinWithPairingInvite(uriOrPayload, deviceLabel || 'Web Browser'));
 		if (res?.error) throw new Error(res.error);
+		this.connectOverlay();
 		return res;
 	}
 
